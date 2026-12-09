@@ -1,0 +1,22 @@
+Kubernetes is an open-source container orchestration
+platform used to deploy, scale, and manage containerized
+applications.
+
+A Kubernetes cluster consists of a control plane and
+worker nodes.
+
+Pods are the smallest deployable units in Kubernetes.
+A pod can contain one or more containers.
+
+Deployments manage the desired number of pod replicas.
+Services provide stable network access to applications.
+
+Horizontal Pod Autoscaler automatically adjusts the
+number of replicas based on resource utilization or
+custom metrics.
+
+ConfigMaps store non-confidential configuration data.
+Secrets store sensitive information such as passwords
+and API keys.
+
+I have 30 questions about kubernetes.
