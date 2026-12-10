@@ -9,6 +9,7 @@ def main():
     print("       LOCAL RAG DOCUMENT ASSISTANT")
     print("=" * 60)
 
+<<<<<<< HEAD
     # Step 1: Synchronize documents
     ingestion = DocumentIngestion()
     vector_store = ingestion.run()
@@ -30,6 +31,25 @@ def main():
     while True:
 
         question = input("\nYou: ").strip()
+=======
+    # STEP 1: Initialize document ingestion
+    ingestion = DocumentIngestion()
+
+    # STEP 2: Load, split, embed and store documents
+    vector_store = ingestion.run()
+
+    # STEP 3: Initialize RAG application
+    rag = RAGApplication(vector_store)
+
+    print("\n[INFO] RAG application is ready!")
+    print("Ask questions about your documents.")
+    print("Type 'exit' to quit.\n")
+
+    # STEP 4: Interactive question-answering loop
+    while True:
+
+        question = input("You: ").strip()
+>>>>>>> origin/main
 
         if question.lower() in ["exit", "quit"]:
             print("Goodbye!")
@@ -38,6 +58,7 @@ def main():
         if not question:
             continue
 
+<<<<<<< HEAD
         # Change retrieval mode
         if question.startswith("/mode "):
 
@@ -70,10 +91,14 @@ def main():
             source=source,
             search_mode=search_mode
         )
+=======
+        answer, sources = rag.ask(question)
+>>>>>>> origin/main
 
         print("\nAssistant:")
         print(answer)
 
+<<<<<<< HEAD
         print("\nReranked Sources:")
 
         for score, doc in rag.last_results:
@@ -82,6 +107,14 @@ def main():
             print(f"Source: {doc.metadata.get('source')}")
             print(f"Content: {doc.page_content[:200]}")
             print("-" * 50)
+=======
+        print("\nRetrieved Sources:")
+
+        for doc in sources:
+            print(f"- {doc.metadata.get('source', 'Unknown')}")
+
+        print("\n" + "=" * 60)
+>>>>>>> origin/main
 
 
 if __name__ == "__main__":

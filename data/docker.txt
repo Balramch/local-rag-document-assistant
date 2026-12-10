@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 DOCKER FUNDAMENTALS
 
 Docker is a platform for building, packaging, and running applications inside containers.
@@ -180,3 +181,20 @@ A Compose file describes services, networks, volumes, and application configurat
 The docker compose up command creates and starts the services defined in a Compose file.
 The docker compose down command stops and removes the Compose application's containers and networks.
 Named volumes are not removed by docker compose down unless volume removal is explicitly requested.
+=======
+Docker is a platform for building, packaging, and
+running applications inside containers.
+
+A Docker image is a read-only template used to create
+containers.
+
+A Docker container is a running instance of an image.
+
+Dockerfile contains instructions to build Docker images.
+
+Docker Compose allows multiple containers to be
+defined and managed using a YAML configuration file.
+
+Docker volumes provide persistent storage for
+containerized applications.
+>>>>>>> origin/main

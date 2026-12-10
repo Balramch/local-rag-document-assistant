@@ -1,5 +1,8 @@
 
+<<<<<<< HEAD
 import hashlib
+=======
+>>>>>>> origin/main
 from pathlib import Path
 
 from langchain_core.documents import Document
@@ -18,7 +21,10 @@ class DocumentIngestion:
 
     def __init__(self):
 
+<<<<<<< HEAD
         # Initialize embedding model
+=======
+>>>>>>> origin/main
         self.embeddings = HuggingFaceEmbeddings(
             model_name=MODEL_NAME,
             encode_kwargs={
@@ -26,13 +32,17 @@ class DocumentIngestion:
             }
         )
 
+<<<<<<< HEAD
         # Connect to persistent ChromaDB
+=======
+>>>>>>> origin/main
         self.vector_store = Chroma(
             collection_name="local_rag",
             embedding_function=self.embeddings,
             persist_directory=CHROMA_DIR
         )
 
+<<<<<<< HEAD
         # Initialize text splitter
         self.splitter = RecursiveCharacterTextSplitter(
             chunk_size=300,
@@ -194,3 +204,62 @@ class DocumentIngestion:
         print("\n[INGESTION] Synchronization completed.")
 
         return self.vector_store
+=======
+    def load_documents(self):
+
+        documents = []
+
+        for file_path in DATA_DIR.glob("*.txt"):
+
+            content = file_path.read_text(encoding="utf-8")
+
+            documents.append(
+                Document(
+                    page_content=content,
+                    metadata={
+                        "source": file_path.name
+                    }
+                )
+            )
+
+        if not documents:
+            raise ValueError("No documents found in data directory.")
+
+        print(f"[INFO] Loaded {len(documents)} documents.")
+
+        return documents
+
+    def split_documents(self, documents):
+
+        splitter = RecursiveCharacterTextSplitter(
+            chunk_size=500,
+            chunk_overlap=100
+        )
+
+        chunks = splitter.split_documents(documents)
+
+        print(f"[INFO] Generated {len(chunks)} chunks.")
+
+        return chunks
+
+    def create_vector_store(self, chunks):
+
+        # Reset collection to avoid duplicate chunks
+        self.vector_store.reset_collection()
+
+        self.vector_store.add_documents(chunks)
+
+        print("[INFO] Documents embedded and stored in ChromaDB.")
+
+        return self.vector_store
+
+    def run(self):
+
+        documents = self.load_documents()
+
+        chunks = self.split_documents(documents)
+
+        vector_store = self.create_vector_store(chunks)
+
+        return vector_store
+>>>>>>> origin/main

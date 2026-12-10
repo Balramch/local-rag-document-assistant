@@ -6,6 +6,10 @@
  langchain-ollama 
  langchain-text-splitters
  sentence-transformers
+<<<<<<< HEAD
  chromadb
  ragas
  openai
+=======
+ chromadb
+>>>>>>> origin/main
