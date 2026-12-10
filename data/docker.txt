@@ -1,0 +1,182 @@
+DOCKER FUNDAMENTALS
+
+Docker is a platform for building, packaging, and running applications inside containers.
+Containers provide isolated environments for applications and their dependencies.
+Docker helps make application environments consistent across development, testing, and production.
+
+
+DOCKER ARCHITECTURE
+
+Docker uses a client-server architecture.
+
+DOCKER CLIENT
+
+The Docker client is the command-line interface used to interact with Docker.
+Users execute commands such as docker build, docker pull, docker run, and docker ps.
+The client communicates with the Docker daemon through the Docker API.
+
+DOCKER DAEMON
+
+The Docker daemon, dockerd, manages Docker objects such as images, containers, networks, and volumes.
+It listens for Docker API requests and performs the requested operations.
+
+DOCKER REGISTRY
+
+A Docker registry stores and distributes Docker images.
+Docker Hub is a commonly used public registry.
+Organizations can also operate private registries.
+The docker pull command downloads images from a registry.
+The docker push command uploads images to a registry.
+
+
+DOCKER IMAGES
+
+A Docker image is a read-only template used to create containers.
+Images contain application files, dependencies, and configuration required to run an application.
+Images are composed of layers.
+Each layer represents filesystem changes.
+Image layers can be shared between images to reduce storage usage.
+A Dockerfile defines instructions used to build an image.
+
+DOCKERFILE
+
+A Dockerfile is a text file containing instructions for building a Docker image.
+Common instructions include FROM, RUN, COPY, ADD, WORKDIR, ENV, EXPOSE, and CMD.
+FROM selects the base image.
+RUN executes commands during image building.
+COPY copies files from the build context into the image.
+WORKDIR sets the working directory.
+ENV defines environment variables.
+EXPOSE documents the port on which an application listens.
+CMD provides the default command executed when a container starts.
+ENTRYPOINT configures the executable for the container.
+
+DOCKER IMAGE BUILD
+
+The docker build command builds an image using a Dockerfile and build context.
+The resulting image can be tagged with a repository name and version.
+The docker images command lists locally available images.
+The docker rmi command removes an image when it is no longer required.
+
+
+DOCKER CONTAINERS
+
+A Docker container is a runnable instance of a Docker image.
+Containers provide process and filesystem isolation.
+Multiple containers can be created from the same image.
+Containers can be started, stopped, restarted, and removed independently.
+Container data stored only in the writable container layer can be lost when the container is removed.
+
+CONTAINER LIFECYCLE
+
+docker create creates a container without starting it.
+docker run creates and starts a container.
+docker start starts an existing stopped container.
+docker stop requests a graceful shutdown of a running container.
+docker restart restarts a container.
+docker pause temporarily suspends container processes.
+docker unpause resumes paused processes.
+docker rm removes a container.
+docker ps lists running containers.
+docker ps -a lists all containers, including stopped containers.
+docker logs displays container output.
+docker exec runs a command inside a running container.
+
+CONTAINER STATES
+
+A container can be created, running, paused, restarting, exited, or dead.
+An exited container is stopped but still exists until it is removed.
+A container restart policy controls whether Docker automatically restarts a container after it exits or when the Docker daemon restarts.
+
+
+DOCKER STORAGE
+
+Docker provides several mechanisms for persisting and sharing container data.
+The main storage mechanisms include volumes, bind mounts, and tmpfs mounts.
+
+VOLUMES
+
+Docker volumes are managed by Docker and stored in an area of the host filesystem managed by Docker.
+Volumes are suitable for persistent application data.
+A volume can be reused by multiple containers.
+Docker volumes can be created, inspected, and removed using Docker volume commands.
+
+BIND MOUNTS
+
+A bind mount maps a specific file or directory from the host filesystem into a container.
+Changes made to mounted files can be visible from both the host and container.
+Bind mounts are commonly used during development to share source code.
+The host path must exist or be handled appropriately when configuring the mount.
+
+TMPFS MOUNTS
+
+A tmpfs mount stores data in the host's memory rather than persistent disk storage.
+Data stored in tmpfs is not persisted when the container stops or the host reboots.
+It can be useful for temporary data that should not be written to disk.
+
+
+DOCKER NETWORKING
+
+Docker networking allows containers to communicate with one another and with external networks.
+Docker supports different network drivers.
+A container can be connected to one or more Docker networks.
+
+BRIDGE NETWORKING
+
+Bridge is the default network driver for standalone containers on a Docker host.
+Containers connected to the same user-defined bridge network can communicate with each other.
+User-defined bridge networks provide automatic DNS resolution between containers by name.
+Bridge networks commonly use network address translation to provide external connectivity.
+
+HOST NETWORKING
+
+Host networking allows a container to share the host network namespace.
+The container does not receive a separate network IP address.
+Port publishing is not needed in host network mode because the container uses the host network directly.
+Host networking reduces network isolation between the container and host.
+
+NONE NETWORKING
+
+The none network driver disables normal external network connectivity for a container.
+The container has a loopback interface but is not connected to an external Docker network.
+
+OVERLAY NETWORKING
+
+Overlay networking enables communication between containers running on different Docker hosts.
+It is commonly used with Docker Swarm services.
+Overlay networks allow containers on different hosts to communicate through a shared virtual network.
+
+
+DOCKER PORT MAPPING
+
+Port mapping publishes a container port on a host port.
+It allows clients outside the container to access an application running inside the container.
+The -p option publishes a specific host port and container port.
+For example, docker run -p 8080:80 publishes container port 80 on host port 8080.
+The -P option publishes exposed container ports to dynamically assigned host ports.
+
+
+DOCKER ENVIRONMENT VARIABLES
+
+Environment variables provide runtime configuration to containers.
+The -e option passes an environment variable when starting a container.
+The --env-file option loads environment variables from a file.
+Environment variables are commonly used for application configuration.
+Sensitive values should be managed carefully and should not be committed to source control.
+
+
+DOCKER RESOURCE LIMITS
+
+Docker supports resource constraints for containers.
+CPU limits control how much CPU time a container can use.
+Memory limits restrict the amount of memory available to a container.
+Resource limits help prevent one container from consuming excessive host resources.
+
+
+DOCKER COMPOSE
+
+Docker Compose is a tool for defining and running multi-container applications.
+A Compose file describes services, networks, volumes, and application configuration.
+The docker compose up command creates and starts the services defined in a Compose file.
+The docker compose down command stops and removes the Compose application's containers and networks.
+Named volumes are not removed by docker compose down unless volume removal is explicitly requested.

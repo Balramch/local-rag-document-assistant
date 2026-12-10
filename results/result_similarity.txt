@@ -1,0 +1,107 @@
+Reranker score: 9.9630
+Source: kubernetes.txt
+Content: Kubernetes is an open-source container orchestration
+platform used to deploy, scale, and manage containerized
+applications.
+
+A Kubernetes cluster consists of a control plane and
+worker nodes.
+
+Pods ar
+--------------------------------------------------
+Reranker score: 0.1656
+Source: kubernetes.txt
+Content: Horizontal Pod Autoscaler automatically adjusts the
+number of replicas based on resource utilization or
+custom metrics.
+
+ConfigMaps store non-confidential configuration data.
+Secrets store sensitive i
+--------------------------------------------------
+Reranker score: 0.1080
+Source: kubernetes.txt
+Content: Horizontal Pod Autoscaler automatically adjusts the
+number of replicas based on resource utilization or
+custom metrics.
+
+ConfigMaps store non-confidential configuration data.
+Secrets store sensitive i
+--------------------------------------------------
+
+You: ^Z
+zsh: suspended  python3 main.py
+(local-rag-assistant) balram@Balrams-MacBook-Air local-rag-assistant % clear
+(local-rag-assistant) balram@Balrams-MacBook-Air local-rag-assistant % python3 main.py
+============================================================
+       LOCAL RAG DOCUMENT ASSISTANT
+============================================================
+Loading weights: 100%|█████████████████████████████████████████████████████████████████████████████████| 199/199 [00:00<00:00, 8631.15it/s]
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+
+[INGESTION] Starting document synchronization...
+
+[SKIP] Unchanged: kubernetes.txt
+
+[INGESTION] Synchronization completed.
+Loading weights: 100%|█████████████████████████████████████████████████████████████████████████████████| 105/105 [00:00<00:00, 6937.54it/s]
+
+RAG application is ready!
+
+Commands:
+  /mode mmr
+  /mode similarity
+  /source kubernetes.txt
+  /source all
+  exit
+
+You: /mode similarity 
+[INFO] Retrieval mode: similarity
+
+You: what is langchain?
+
+Assistant:
+The provided context does not contain any information about "langchain." I don't have enough information to answer this question based on the given sources.
+
+Reranked Sources:
+Reranker score: -9.6010
+Source: kubernetes.txt
+Content: Kubernetes is an open-source container orchestration
+platform used to deploy, scale, and manage containerized
+applications.
+
+A Kubernetes cluster consists of a control plane and
+worker nodes.
+
+Pods ar
+--------------------------------------------------
+Reranker score: -9.6010
+Source: kubernetes.txt
+Content: Kubernetes is an open-source container orchestration
+platform used to deploy, scale, and manage containerized
+applications.
+
+A Kubernetes cluster consists of a control plane and
+worker nodes.
+
+Pods ar
+--------------------------------------------------
+Reranker score: -11.2892
+Source: kubernetes.txt
+Content: Horizontal Pod Autoscaler automatically adjusts the
+number of replicas based on resource utilization or
+custom metrics.
+
+ConfigMaps store non-confidential configuration data.
+Secrets store sensitive i
+--------------------------------------------------
+Reranker score: -11.2943
+Source: kubernetes.txt
+Content: Horizontal Pod Autoscaler automatically adjusts the
+number of replicas based on resource utilization or
+custom metrics.
+
+ConfigMaps store non-confidential configuration data.
+Secrets store sensitive i
+--------------------------------------------------
+
+You: 

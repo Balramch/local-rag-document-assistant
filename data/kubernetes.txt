@@ -1,0 +1,132 @@
+KUBERNETES ARCHITECTURE
+
+Kubernetes is an open-source container orchestration platform.
+It automates the deployment, scaling, and management of containerized applications.
+
+A Kubernetes cluster consists of a control plane and worker nodes.
+The control plane manages the cluster's desired state.
+Worker nodes run application workloads inside Pods.
+
+
+KUBERNETES CONTROL PLANE
+
+The Kubernetes control plane manages the overall state of a Kubernetes cluster.
+It makes decisions about the cluster and responds to cluster events.
+
+API SERVER
+
+The kube-apiserver exposes the Kubernetes API.
+It acts as the front end of the control plane.
+Users, administrators, and cluster components communicate with the cluster through the API server.
+
+ETCD
+
+etcd is a distributed key-value store used by Kubernetes.
+It stores the cluster's configuration and state.
+The API server interacts with etcd to persist and retrieve cluster data.
+
+KUBE-SCHEDULER
+
+The kube-scheduler watches for newly created Pods that have no assigned node.
+It selects a suitable worker node based on resource requirements, scheduling constraints, and available resources.
+The scheduler makes the placement decision but does not run the Pod itself.
+
+KUBE-CONTROLLER-MANAGER
+
+The kube-controller-manager runs controller processes.
+Controllers continuously observe the cluster's current state and work to move it toward the desired state.
+Examples include the Node controller and the Deployment-related ReplicaSet controller.
+
+CLOUD CONTROLLER MANAGER
+
+The cloud-controller-manager integrates Kubernetes with cloud provider APIs.
+It allows Kubernetes to manage cloud-specific resources such as load balancers, routes, and node information.
+It is used when a cluster relies on a supported cloud provider integration.
+
+
+KUBERNETES WORKER NODES
+
+Worker nodes provide the compute resources used to run application workloads.
+Each worker node runs components required to manage Pods and communicate with the control plane.
+
+KUBELET
+
+The kubelet is an agent that runs on each worker node.
+It ensures that containers described in assigned Pod specifications are running and healthy.
+It communicates with the API server.
+
+KUBE-PROXY
+
+kube-proxy runs on nodes and implements network rules that support Kubernetes Services.
+Depending on the cluster networking implementation, equivalent service-routing functionality may be provided by other components.
+
+CONTAINER RUNTIME
+
+The container runtime is responsible for running containers.
+Kubernetes commonly uses containerd or CRI-O through the Container Runtime Interface (CRI).
+
+
+PODS
+
+A Pod is the smallest deployable unit in Kubernetes.
+A Pod contains one or more containers that share network and storage resources.
+Containers inside the same Pod can communicate through localhost.
+Pods are scheduled onto worker nodes.
+Pods are generally replaceable and may receive new identities when recreated.
+
+
+REPLICASETS
+
+A ReplicaSet maintains a specified number of running Pod replicas.
+It creates or removes Pods to match the desired replica count.
+A ReplicaSet is commonly managed by a Deployment rather than created directly.
+
+
+DEPLOYMENTS
+
+A Deployment manages stateless application workloads.
+It declares the desired number of replicas and manages ReplicaSets.
+Deployments support rolling updates and rollbacks.
+When an application version changes, a Deployment can gradually replace old Pods with new Pods.
+
+
+SERVICES
+
+A Kubernetes Service provides a stable network endpoint for accessing a group of Pods.
+It uses label selectors to identify the Pods that receive traffic.
+
+ClusterIP:
+ClusterIP exposes a Service through an internal cluster IP address.
+It is the default Kubernetes Service type.
+
+NodePort:
+NodePort exposes a Service on a port on each node's IP address.
+
+LoadBalancer:
+LoadBalancer requests an external load balancer through a supported infrastructure provider.
+
+ExternalName:
+ExternalName maps a Service to an external DNS name.
+
+
+CONFIGMAPS
+
+A ConfigMap stores non-confidential configuration data as key-value pairs.
+Pods can consume ConfigMaps as environment variables, command-line arguments, or mounted files.
+ConfigMaps are intended for configuration that does not contain sensitive information.
+
+
+SECRETS
+
+A Secret stores sensitive information such as passwords, tokens, and credentials.
+Pods can consume Secrets as environment variables or mounted files.
+Secrets require appropriate access controls.
+By default, storing data in a Kubernetes Secret does not automatically mean it is encrypted in etcd.
+Encryption at rest must be configured when required.
+
+
+HORIZONTAL POD AUTOSCALER
+
+The Horizontal Pod Autoscaler (HPA) automatically adjusts the number of Pod replicas.
+It can scale workloads based on observed metrics such as CPU and memory utilization.
+The HPA periodically evaluates metrics and updates the desired replica count.

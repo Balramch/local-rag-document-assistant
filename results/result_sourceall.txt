@@ -1,0 +1,51 @@
+You: /source all
+[INFO] Source filter: All documents
+## Based on true data where there is no any deep agent related document.
+You: what is deep agent?
+
+Assistant:
+The term "deep agent" is not mentioned or defined in the provided Kubernetes context. I don't have enough information to answer this question based on the given documents.
+
+Reranked Sources:
+Reranker score: -10.4613
+Source: kubernetes.txt
+Content: Kubernetes is an open-source container orchestration
+platform used to deploy, scale, and manage containerized
+applications.
+
+A Kubernetes cluster consists of a control plane and
+worker nodes.
+
+Pods ar
+--------------------------------------------------
+Reranker score: -10.4613
+Source: kubernetes.txt
+Content: Kubernetes is an open-source container orchestration
+platform used to deploy, scale, and manage containerized
+applications.
+
+A Kubernetes cluster consists of a control plane and
+worker nodes.
+
+Pods ar
+--------------------------------------------------
+Reranker score: -11.3340
+Source: kubernetes.txt
+Content: Horizontal Pod Autoscaler automatically adjusts the
+number of replicas based on resource utilization or
+custom metrics.
+
+ConfigMaps store non-confidential configuration data.
+Secrets store sensitive i
+--------------------------------------------------
+Reranker score: -11.3445
+Source: kubernetes.txt
+Content: Horizontal Pod Autoscaler automatically adjusts the
+number of replicas based on resource utilization or
+custom metrics.
+
+ConfigMaps store non-confidential configuration data.
+Secrets store sensitive i
+--------------------------------------------------
+
+You: 
