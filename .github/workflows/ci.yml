@@ -47,8 +47,8 @@ jobs:
 
       - name: Pull Ollama model (qwen3:8b)
         run: |
-          echo "Pulling qwen3:8b model (this may take several minutes)..."
-          curl -s http://localhost:11434/api/pull -d '{"name":"qwen3:8b"}' || true
+          echo "Pulling llama3.1:8b" model (this may take several minutes)..."
+          curl -s http://localhost:11434/api/pull -d '{"name":"llama3.1:8b"}' || true
           sleep 10
           curl -s http://localhost:11434/api/tags || true
 
