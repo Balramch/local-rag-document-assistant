@@ -63,13 +63,13 @@ Most AI assistants send your data to the cloud. **Local RAG keeps everything on 
 │         ▼               ▼                   ▼                   │
 │  ChromaDB   ←   LangGraph Agent   ←   Sources + Latency        │
 │  (BGE embeddings)     (router → retrieve → rerank → grade      │
-│   384-dim vectors)      → rewrite loop → generate)             │
+│                         → rewrite loop → generate)             │
 └─────────────────────────────────────────────────────────────────┘
                            │
                            ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                      STORAGE LAYER                              │
-│  ChromaDB     →  Vector embeddings (BAAI/bge-small-en-v1.5)    │
+│  ChromaDB     →  Vector embeddings (BAAI/bge-m3)               │
 │  SQLite     →  Users, sessions, messages, folders, evaluations  │
 │  uploads/   →  Original uploaded files                          │
 │  data/      →  CLI-indexed documents                            │
@@ -82,33 +82,76 @@ Most AI assistants send your data to the cloud. **Local RAG keeps everything on 
 
 ### Prerequisites
 
-- **Python 3.14+** with [uv](https://docs.astral.sh/uv/)
-- **Node.js** and **npm** (for the frontend)
-- **Ollama** running locally (`ollama serve`)
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) with
+  Docker Compose
 
-### 1. Pull the LLM Model
+### Run with Docker Compose
+
+From the repository root:
 
 ```bash
+cp .env.example .env
+```
+
+Edit `.env` and replace the example `SECRET_KEY` with a private random value.
+The example config selects `qwen3:8b`; set `LLM_MODEL` to another model if
+desired.
+
+```bash
+# Start Ollama, then install the model selected by LLM_MODEL in .env.
+docker compose up -d ollama
+docker compose exec ollama ollama pull llama3.1:8b
+
+# Build and start the application.
+docker compose up -d --build
+```
+
+If you changed `LLM_MODEL`, pull that same model instead of `llama3.1:8b`.
+Open **http://localhost** and create the administrator account on first use.
+
+The first start downloads the embedding and reranker models and can take
+several minutes. Compose allows up to 10 minutes for backend model
+initialization before reporting a failed health check. Check startup with:
+
+```bash
+docker compose ps
+docker compose logs -f backend ollama
+```
+
+The frontend proxies API requests to the backend, so use `http://localhost`
+rather than opening the backend port directly. The backend must use the
+Compose service URL `http://ollama:11434` to reach Ollama.
+
+To stop the app while keeping its containers and data:
+
+```bash
+docker compose stop
+```
+
+`docker compose down` removes the containers. Ollama models, ChromaDB, and
+uploaded files are stored in named volumes, but chat history currently lives
+in the backend container and is removed with that container. Avoid `down` if
+you need to preserve chat history.
+
+### Run locally without Docker
+
+For local development, install Python 3.14+ with [uv](https://docs.astral.sh/uv/),
+Node.js and npm, and install/run Ollama on the host. Pull the model selected
+by `LLM_MODEL` in your environment before starting the application.
+
+```bash
+uv sync
+ollama serve
 ollama pull qwen3:8b
 ```
 
-The embedding model (`BAAI/bge-small-en-v1.5`) and reranker (`cross-encoder/ms-marco-MiniLM-L-6-v2`) download automatically on first use.
-
-### 2. Start the Backend
+Start the backend in one terminal:
 
 ```bash
-# Clone the repo
-git clone https://github.com/balram/Agentic-AI/local-rag-assistant.git
-cd local-rag-assistant
-
-# Install Python dependencies
-uv sync
-
-# Start the FastAPI server
 uv run uvicorn backend.app.main:app --host 127.0.0.1 --port 8001
 ```
 
-### 3. Start the Frontend
+Start the frontend in another terminal:
 
 ```bash
 cd frontend
@@ -116,7 +159,20 @@ npm ci
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-Open **http://127.0.0.1:5173** and create your administrator account.
+Open **http://127.0.0.1:5173**.
+
+### Troubleshooting
+
+- **Backend is unhealthy or the frontend reports connection errors:** wait for
+  model initialization, then check `docker compose ps` and
+  `docker compose logs backend ollama`. On startup, the backend connects to
+  Ollama using `http://ollama:11434`; `localhost` inside the backend container
+  points to the backend itself.
+- **No models appear in the app:** pull the configured model inside the
+  Ollama container, for example
+  `docker compose exec ollama ollama pull qwen3:8b`.
+- **Document upload returns HTTP 413:** uploads are limited to 20 MB; Nginx
+  allows a little extra for multipart request overhead.
 
 ---
 
@@ -191,9 +247,10 @@ Key settings in `config.py`:
 | Generated Output | 1,500 tokens |
 
 Models:
-- **LLM**: `qwen3:8b` (Ollama)
-- **Embeddings**: `BAAI/bge-small-en-v1.5` (384-dim)
-- **Reranker**: `cross-encoder/ms-marco-MiniLM-L-6-v2`
+- **LLM**: `llama3.1:8b` by default; configure with `LLM_MODEL`
+- **Embeddings**: `BAAI/bge-m3` by default; configure with `EMBEDDING_MODEL`
+- **Reranker**: `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` by default;
+  configure with `RERANKER_MODEL`
 
 ---
 
