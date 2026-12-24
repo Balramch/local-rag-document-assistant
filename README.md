@@ -142,7 +142,7 @@ by `LLM_MODEL` in your environment before starting the application.
 ```bash
 uv sync
 ollama serve
-ollama pull qwen3:8b
+ollama pull llama3.1:8b
 ```
 
 Start the backend in one terminal:
