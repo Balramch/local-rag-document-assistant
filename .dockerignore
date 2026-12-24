@@ -1,0 +1,59 @@
+# Local RAG Assistant — Dockerignore
+
+# Version control
+.git/
+.gitignore
+.gitmodules
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+.env
+.venv/
+env/
+venv/
+.eggs/
+*.egg-info/
+.dist-info/
+.build/
+.coverage
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.tox/
+
+# Node / frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/.env
+frontend/.env.local
+frontend/.env.*.local
+package-lock.json
+
+# Data / persistence (mounted as volumes)
+data/
+chroma_db/
+chroma_db.backup-*/
+uploads/
+results/
+*.db
+
+# Logs
+*.log
+logs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Misc
+tree.txt
+README2.md
+uv.lock.backup

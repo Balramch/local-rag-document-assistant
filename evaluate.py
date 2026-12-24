@@ -78,7 +78,8 @@ def main():
 
     # Connect to existing ChromaDB
     ingestion = DocumentIngestion()
-    vector_store = ingestion.run()
+    result = ingestion.run()
+    vector_store = result["vector_store"]
 
     rag = RAGApplication(vector_store)
 

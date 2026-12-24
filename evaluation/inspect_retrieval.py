@@ -11,7 +11,8 @@ def main():
     ingestion = DocumentIngestion()
 
     print("[INFO] Running ingestion...")
-    vector_store = ingestion.run()
+    result = ingestion.run()
+    vector_store = result["vector_store"]
 
     print("[INFO] Initializing RAG...")
     rag = RAGApplication(vector_store)

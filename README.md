@@ -1,326 +1,190 @@
-<<<<<<< HEAD
-# local-rag-document-assistant
-# local-rag-document-assistant
-# local-rag-document-assistant
-=======
 # Local RAG Document Assistant
 
-A lightweight, local-first Retrieval-Augmented Generation (RAG) application built with **LangChain, Hugging Face Sentence Transformers, ChromaDB, and Ollama**.
+A local-first document assistant with a React web interface, FastAPI backend,
+ChromaDB vector store, and Ollama-powered answers. Upload documents, organize
+them into folders, and chat with answers grounded in retrieved passages.
 
-The application allows users to ask questions about their own documents. It retrieves relevant information using semantic search and generates context-aware answers using a locally running Large Language Model (LLM).
-
-No OpenAI or Google API key is required.
-
-## Architecture
-
-The application consists of two main workflows:
-
-### 1. Document Ingestion Pipeline
-
-```text
-TXT Documents
-     |
-     v
-Document Loader
-     |
-     v
-Text Splitter
-     |
-     v
-BGE Embedding Model
-(BAAI/bge-small-en-v1.5)
-     |
-     v
-ChromaDB Vector Store
-```
-
-### 2. Retrieval and Generation Pipeline
-
-```text
-User Question
-     |
-     v
-BGE Embedding Model
-     |
-     v
-ChromaDB Retriever
-     |
-     v
-Retrieve Relevant Chunks
-     |
-     v
-Prompt + Retrieved Context
-     |
-     v
-Ollama Local LLM
-     |
-     v
-Generated Answer + Sources
-```
-
-## Technology Stack
-
-| Technology | Purpose |
-|---|---|
-| Python | Application development |
-| LangChain | RAG orchestration |
-| Sentence Transformers | Local embedding generation |
-| BAAI/bge-small-en-v1.5 | Text embedding model |
-| ChromaDB | Vector database |
-| Ollama | Local LLM inference |
-| Qwen 3 8B | Answer generation |
-| uv | Python dependency management |
+Normal chat and document processing use local models; no hosted LLM API key is
+required. Embedding and reranker models may need to download the first time
+they are used.
 
 ## Features
 
-- Automatic document ingestion.
-- TXT document loading.
-- Recursive text splitting.
-- Local embedding generation.
-- 384-dimensional BGE embeddings.
-- Persistent vector storage with ChromaDB.
-- Semantic similarity search.
-- Context-aware answer generation.
-- Local LLM inference through Ollama.
-- Source document identification.
-- Interactive command-line interface.
+- Upload and preview PDF, TXT, Markdown, and DOCX documents (up to 20 MB).
+- Organize documents into folders; upload to a selected folder and rename or
+  delete folders.
+- Stream chat responses, reply to earlier messages, and edit your questions.
+- Search chat history and export conversations as TXT, Markdown, JSON, or PDF
+  through the browser print dialog.
+- Select knowledge sources and use MMR or similarity retrieval, with an
+  optional multi-hop agent workflow and cross-encoder reranking.
+- View retrieval/evaluation metrics and choose a Light, Dark, or Color theme.
+- Create an administrator during first-run setup; administrators can manage
+  accounts and users can update their own profile.
 
-## Project Structure
+## How it works
 
 ```text
-local-rag-assistant/
-│
-├── data/
-│   ├── kubernetes.txt
-│   └── docker.txt
-│
-├── chroma_db/
-│   └── Vector database files
-│
-├── src/
-│   ├── __init__.py
-│   ├── ingestion.py
-│   └── rag.py
-│
-├── main.py
-├── pyproject.toml
-├── uv.lock
-├── .gitignore
-└── README.md
+PDF / TXT / MD / DOCX
+        |
+        v
+Text extraction and chunking
+        |
+        v
+Local BGE embeddings ---> ChromaDB
+                              |
+Question ---> retrieval and reranking
+                              |
+                              v
+                    Local Ollama model
+                              |
+                              v
+                    Answer with sources
 ```
 
-## Prerequisites
+The web application uses FastAPI for authenticated APIs and React/Vite for the
+interface. SQLite stores accounts, folders, and chat history. ChromaDB stores
+document chunks and embeddings.
 
-Before running the application, install:
+## Requirements
 
-- Python 3.10 or newer.
-- uv package manager.
-- Ollama.
-- A compatible local Ollama model.
+- Python 3.14 or newer
+- [uv](https://docs.astral.sh/uv/)
+- [Node.js and npm](https://nodejs.org/) for the web frontend
+- [Ollama](https://ollama.com/) running locally
 
-## Installation
-
-### 1. Clone the repository
-
-```bash
-git clone https://github.com/YOUR_USERNAME/local-rag-assistant.git
-
-cd local-rag-assistant
-```
-
-### 2. Install dependencies
-
-```bash
-uv sync
-```
-
-If dependencies have not yet been added to your project, install them using:
-
-```bash
-uv add langchain langchain-core langchain-community
-uv add langchain-huggingface langchain-chroma
-uv add langchain-ollama langchain-text-splitters
-uv add sentence-transformers chromadb
-```
-
-### 3. Install Ollama
-
-Download Ollama from:
-
-https://ollama.com/
-
-Pull the Qwen model:
+The default answer model is `qwen3:8b`. Pull it before starting:
 
 ```bash
 ollama pull qwen3:8b
 ```
 
-Verify the model:
+For Docker Compose, the configured answer model defaults to `llama3.1:8b`.
+After starting the services, pull it into the Ollama container so it appears
+in the app's model selector:
 
 ```bash
-ollama list
+docker compose exec ollama ollama pull llama3.1:8b
 ```
 
-Make sure Ollama is running before starting the application.
+The embedding model is `BAAI/bge-small-en-v1.5`; the reranker is
+`cross-encoder/ms-marco-MiniLM-L-6-v2`. Hugging Face model files are downloaded
+and cached locally when first needed.
 
-If you use a different model, update `LLM_MODEL` in `src/rag.py`.
+## Run the web application
 
-### 4. Add documents
+From the repository root, install the Python dependencies:
 
-Place your `.txt` documents inside the `data/` directory.
-
-Example:
-
-```text
-data/
-├── kubernetes.txt
-├── docker.txt
-└── python.txt
+```bash
+uv sync
 ```
 
-### 5. Run the application
+Start the API in one terminal:
 
-Start the complete RAG workflow with one command:
+```bash
+uv run uvicorn backend.app.main:app --host 127.0.0.1 --port 8001
+```
+
+In another terminal, install and start the frontend:
+
+```bash
+cd frontend
+npm ci
+npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173). On first launch, create
+the initial administrator account. Passwords must be at least 12 characters.
+There are no default credentials.
+
+The frontend connects to `http://127.0.0.1:8001` by default. To use a different
+API URL, set `VITE_API_BASE_URL` in `frontend/.env.local`, for example:
+
+```dotenv
+VITE_API_BASE_URL=http://127.0.0.1:8001
+```
+
+Interactive API documentation is available at
+[http://127.0.0.1:8001/docs](http://127.0.0.1:8001/docs).
+
+### Add documents
+
+Upload documents from the web interface, or place supported files in `data/`
+and run the CLI workflow below to index them. The web server reuses the
+existing ChromaDB collection; it does not automatically ingest `data/` at
+startup.
+
+## Run the command-line interface
+
+From the repository root:
 
 ```bash
 uv run python main.py
 ```
 
-The application automatically:
+This indexes supported files from `data/` into ChromaDB and starts an
+interactive chat. Available commands include `/mode mmr`,
+`/mode similarity`, `/source <filename>`, `/source all`, and `exit`.
 
-1. Loads documents.
-2. Splits documents into chunks.
-3. Generates embeddings.
-4. Stores vectors in ChromaDB.
-5. Initializes the retriever.
-6. Initializes the Ollama LLM.
-7. Starts the interactive question-answering interface.
+## Account data and local storage
 
-## Example Usage
+Each account has its own documents, folders, chat history, and retrieval
+scope. Document APIs, chat retrieval, and user-facing metrics enforce account
+ownership. When upgrading an existing database, documents and folders without
+an owner are assigned to the earliest administrator on first access.
+
+The main local data paths are:
+
+| Path | Contents |
+|---|---|
+| `chroma_db/` | ChromaDB collection and document vectors |
+| `chat_history.db` | Accounts, sessions, messages, folders, and ownership |
+| `uploads/` | Original files uploaded through the web app |
+| `data/` | Files indexed by the CLI workflow |
+
+These are local application-level account boundaries within a shared
+installation, not separate operating-system accounts or storage locations.
+
+## Configuration
+
+RAG limits and the default context window are defined in `config.py`:
+
+| Setting | Default |
+|---|---:|
+| Context window | 8,192 tokens |
+| Chat history | 15 messages / 2,000 estimated tokens |
+| Retrieved context | Up to 4 chunks / 3,500 estimated tokens |
+| Generated output | Up to 1,500 tokens |
+
+The default answer model and embedding/reranker settings are in `src/rag.py`
+and `src/ingestion.py`, respectively.
+
+## Tests
+
+Run the non-live test suite from the repository root:
+
+```bash
+uv run --no-sync pytest -q -m "not live"
+```
+
+## Project layout
 
 ```text
-============================================================
-       LOCAL RAG DOCUMENT ASSISTANT
-============================================================
-
-[INFO] Loaded 2 documents.
-[INFO] Generated document chunks.
-[INFO] Documents embedded and stored in ChromaDB.
-
-[INFO] RAG application is ready!
-
-You: What is Kubernetes?
-
-Assistant:
-Kubernetes is an open-source container orchestration
-platform used to deploy, scale, and manage containerized
-applications.
-
-Retrieved Sources:
-- kubernetes.txt
-
-============================================================
+backend/
+  app/
+    api/                 Auth, chat, user, model, and document APIs
+    services/            RAG and evaluation services
+    memory.py            SQLite persistence
+    security.py          Authentication helpers
+frontend/
+  src/
+    components/          Chat, sidebar, upload, preview, and settings UI
+    App.jsx
+src/
+  ingestion.py           Document extraction, chunking, and indexing
+  rag.py                 Retrieval, reranking, and generation
+data/                    CLI-ingested documents
+tests/                   Backend tests
+config.py                Context and history limits
+main.py                  Interactive CLI entry point
 ```
-
-*Example output. Actual responses depend on the documents and local LLM.*
-
-## How RAG Works
-
-Retrieval-Augmented Generation combines information retrieval with language generation.
-
-### Step 1: Document Loading
-
-The application reads documents from the `data/` directory.
-
-### Step 2: Text Chunking
-
-Documents are split into smaller pieces using `RecursiveCharacterTextSplitter`.
-
-Current configuration:
-
-```python
-chunk_size=500
-chunk_overlap=100
-```
-
-### Step 3: Embedding Generation
-
-The BGE model converts each text chunk into a numerical vector.
-
-Model:
-
-```text
-BAAI/bge-small-en-v1.5
-```
-
-Embedding dimensions:
-
-```text
-384
-```
-
-### Step 4: Vector Storage
-
-ChromaDB stores the document embeddings, text chunks, and metadata.
-
-### Step 5: Semantic Retrieval
-
-The user's question is converted into an embedding and compared against stored document vectors.
-
-The application retrieves the top three relevant chunks.
-
-### Step 6: Answer Generation
-
-The retrieved chunks are passed to the Ollama LLM as context.
-
-The LLM generates an answer based on the available context.
-
-## Current Limitations
-
-This is a learning-focused mini project, not a production-ready RAG platform.
-
-Current limitations include:
-
-- Supports TXT documents only.
-- Uses basic similarity-based retrieval.
-- Rebuilds the ChromaDB collection during application startup.
-- Does not yet support incremental document indexing.
-- No reranking or hybrid search.
-- No conversation memory.
-- No automated retrieval evaluation.
-
-## Future Improvements
-
-Planned enhancements:
-
-- [ ] Support PDF, DOCX, and Markdown documents.
-- [ ] Implement incremental document ingestion.
-- [ ] Add metadata filtering.
-- [ ] Implement Maximum Marginal Relevance (MMR).
-- [ ] Add hybrid search.
-- [ ] Integrate cross-encoder reranking.
-- [ ] Add conversation memory.
-- [ ] Build a Streamlit web interface.
-- [ ] Add RAG evaluation and hallucination checks.
-- [ ] Integrate LangGraph for advanced agentic RAG workflows.
-
-## Learning Objectives
-
-This project demonstrates practical implementation of:
-
-- Embedding models and vector representations.
-- Document chunking and preprocessing.
-- Vector databases.
-- Semantic similarity search.
-- Retrieval-Augmented Generation.
-- Local LLM integration.
-- LangChain application architecture.
-
-## License
-
-This project is intended for educational and experimental purposes.
-
----
-
-**Built to learn and experiment with Local AI, Semantic Search, and Retrieval-Augmented Generation.**
->>>>>>> origin/main

@@ -3,3 +3,5 @@ __pycache__/
 .env
 *.pyc
 chroma_db/
+chat_history.db
+evaluation/baseline.json

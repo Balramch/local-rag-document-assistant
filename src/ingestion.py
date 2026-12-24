@@ -1,265 +1,704 @@
 
-<<<<<<< HEAD
 import hashlib
-=======
->>>>>>> origin/main
+import uuid
 from pathlib import Path
-
+from docx import Document as DocxDocument
+from pypdf import PdfReader
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
 
+from config import config
 
-DATA_DIR = Path("data")
-CHROMA_DIR = "chroma_db"
+try:
 
-MODEL_NAME = "BAAI/bge-small-en-v1.5"
+    from rank_bm25 import BM25Okapi
+
+    HAS_BM25 = True
+
+except ImportError:
+
+    HAS_BM25 = False
+
+
+DATA_DIR = Path(config.data_dir)
+CHROMA_DIR = config.chroma_dir
+UPLOAD_DIR = Path(config.upload_dir)
+
+EMBEDDING_MODEL = config.embedding_model
+
+CHUNK_SIZE = 600
+CHUNK_OVERLAP = 120
+
+# Nepali (Devanagari) sentence-ending punctuation for better chunking
+NEPALI_SEPARATORS = [
+    "\n\n", "\n", "।", "। ", "॥", "॥ ",
+    "।", "॥",
+    " ", "", 
+]
 
 
 class DocumentIngestion:
 
     def __init__(self):
 
-<<<<<<< HEAD
-        # Initialize embedding model
-=======
->>>>>>> origin/main
         self.embeddings = HuggingFaceEmbeddings(
-            model_name=MODEL_NAME,
+            model_name=EMBEDDING_MODEL,
             encode_kwargs={
-                "normalize_embeddings": True
+                "normalize_embeddings": config.embedding_normalize
             }
         )
 
-<<<<<<< HEAD
-        # Connect to persistent ChromaDB
-=======
->>>>>>> origin/main
         self.vector_store = Chroma(
             collection_name="local_rag",
             embedding_function=self.embeddings,
             persist_directory=CHROMA_DIR
         )
 
-<<<<<<< HEAD
-        # Initialize text splitter
         self.splitter = RecursiveCharacterTextSplitter(
-            chunk_size=300,
-            chunk_overlap=50
+            chunk_size=CHUNK_SIZE,
+            chunk_overlap=CHUNK_OVERLAP,
+            separators=NEPALI_SEPARATORS,
+            length_function=len,
         )
+
+        self._bm25_index = None
+
+    # ------------------------------------------------------------------
+    # Model reload / hot-swap
+    # ------------------------------------------------------------------
+
+    def reload_models(self) -> dict:
+        """Re-initialize embeddings and vector store from current config.
+
+        Changing the embedding model changes the vector dimension, so the
+        existing ChromaDB collection becomes incompatible.  This method
+        rebuilds the collection from scratch.  Documents already indexed
+        are preserved on disk (in DATA_DIR) and will be re-embedded on
+        next ``run()``.
+
+        Returns a status dict describing what was reloaded.
+        """
+        global EMBEDDING_MODEL, CHROMA_DIR
+
+        # Re-read config values (they may have been updated by config.reload()).
+        EMBEDDING_MODEL = config.embedding_model
+        CHROMA_DIR = config.chroma_dir
+
+        self.embeddings = HuggingFaceEmbeddings(
+            model_name=EMBEDDING_MODEL,
+            encode_kwargs={
+                "normalize_embeddings": config.embedding_normalize
+            }
+        )
+
+        self.vector_store = Chroma(
+            collection_name="local_rag",
+            embedding_function=self.embeddings,
+            persist_directory=CHROMA_DIR
+        )
+
+        # BM25 index is derived from the vector store; invalidate it.
+        self._bm25_index = None
+
+        return {
+            "embedding_model": EMBEDDING_MODEL,
+            "embedding_normalize": config.embedding_normalize,
+            "chroma_dir": CHROMA_DIR,
+            "status": "reloaded",
+            "warning": (
+                "Embedding dimension may have changed. "
+                "Re-index documents with ingestion.run() if retrieval degrades."
+            ),
+        }
+
+    # ------------------------------------------------------------------
+    # BM25 Hybrid Search
+    # ------------------------------------------------------------------
+
+    def _build_bm25_index(self) -> None:
+
+        if not HAS_BM25:
+
+            return
+
+        records = self.vector_store.get(
+            include=["documents", "metadatas", "ids"]
+        )
+
+        documents = records.get("documents") or []
+
+        if not documents:
+
+            self._bm25_index = None
+
+            return
+
+        tokenized_docs = [doc.lower().split() for doc in documents]
+
+        self._bm25_index = BM25Okapi(tokenized_docs)
+
+        self._bm25_ids = records.get("ids") or []
+
+    def hybrid_search(
+        self,
+        question: str,
+        k: int = 8,
+        vector_k: int = 20,
+        bm25_k: int = 20,
+        filter_conditions: dict | None = None
+    ) -> list:
+
+        """
+        Hybrid search combining ChromaDB vector search with BM25.
+
+        Uses Reciprocal Rank Fusion (RRF) to merge results.
+        """
+
+        # Vector search via ChromaDB
+        if filter_conditions:
+
+            vector_results = self.vector_store.similarity_search_with_relevance_scores(
+                query=question,
+                k=vector_k,
+                filter=filter_conditions
+            )
+
+            vector_docs = [
+                (doc, score) for doc, score in vector_results
+                if score >= 0.0  # Accept all for hybrid, reranker will filter
+            ]
+
+        else:
+
+            vector_results = self.vector_store.similarity_search_with_relevance_scores(
+                query=question,
+                k=vector_k
+            )
+
+            vector_docs = [
+                (doc, score) for doc, score in vector_results
+                if score >= 0.0
+            ]
+
+        # Build vector ranking map (doc_id -> rank)
+        vector_rank = {}
+        for rank, (doc, score) in enumerate(vector_docs, start=1):
+
+            doc_id = id(doc)  # Use object identity as fallback
+            # Try to get ChromaDB ID from metadata
+            chroma_id = doc.metadata.get("_chroma_id") if doc.metadata else None
+
+            vector_rank[chroma_id or doc_id] = rank
+
+        # BM25 search
+        bm25_docs = []
+
+        if HAS_BM25 and self._bm25_index is not None:
+
+            self._build_bm25_index()  # Ensure index is fresh
+
+            tokenized_query = question.lower().split()
+
+            bm25_scores = self._bm25_index.get_scores(tokenized_query)
+
+            # Get top BM25 results
+            bm25_top = sorted(
+                range(len(bm25_scores)),
+                key=lambda i: bm25_scores[i],
+                reverse=True
+            )[:bm25_k]
+
+            # Rebuild index to get documents in order
+            records = self.vector_store.get(
+                include=["documents", "metadatas", "ids"]
+            )
+
+            all_docs = records.get("documents") or []
+            all_metadatas = records.get("metadatas") or []
+            all_ids = records.get("ids") or []
+
+            for idx in bm25_top:
+
+                if bm25_scores[idx] <= 0:
+
+                    continue
+
+                doc = Document(
+                    page_content=all_docs[idx],
+                    metadata=all_metadatas[idx] if idx < len(all_metadatas) else {}
+                )
+
+                bm25_docs.append(doc)
+
+        # Build BM25 ranking map
+        bm25_rank = {}
+        for rank, doc in enumerate(bm25_docs, start=1):
+
+            chroma_id = doc.metadata.get("_chroma_id") if doc.metadata else None
+
+            bm25_rank[chroma_id or id(doc)] = rank
+
+        # Reciprocal Rank Fusion
+        rrf_k = 60  # RRF constant
+
+        all_candidates = {}
+
+        # Add vector results
+        for rank, (doc, score) in enumerate(vector_docs, start=1):
+
+            chroma_id = doc.metadata.get("_chroma_id") if doc.metadata else None
+
+            key = chroma_id or id(doc)
+
+            if key not in all_candidates:
+
+                all_candidates[key] = {
+                    "document": doc,
+                    "vector_rank": rank,
+                    "bm25_rank": None,
+                    "vector_score": score
+                }
+
+            all_candidates[key]["vector_rank"] = rank
+
+        # Add BM25 results
+        for rank, doc in enumerate(bm25_docs, start=1):
+
+            chroma_id = doc.metadata.get("_chroma_id") if doc.metadata else None
+
+            key = chroma_id or id(doc)
+
+            if key not in all_candidates:
+
+                all_candidates[key] = {
+                    "document": doc,
+                    "vector_rank": None,
+                    "bm25_rank": rank,
+                    "vector_score": 0.0
+                }
+
+            all_candidates[key]["bm25_rank"] = rank
+
+        # Calculate RRF scores
+        rrf_scored = []
+
+        for key, candidate in all_candidates.items():
+
+            rrf_score = 0.0
+
+            if candidate["vector_rank"]:
+
+                rrf_score += 1.0 / (rrf_k + candidate["vector_rank"])
+
+            if candidate["bm25_rank"]:
+
+                rrf_score += 1.0 / (rrf_k + candidate["bm25_rank"])
+
+            rrf_scored.append((candidate["document"], rrf_score))
+
+        # Sort by RRF score descending
+        rrf_scored.sort(key=lambda x: x[1], reverse=True)
+
+        # Return top-k documents
+        return [doc for doc, score in rrf_scored[:k]]
 
     @staticmethod
     def calculate_hash(content):
-        """Generate SHA-256 hash of document content."""
 
         return hashlib.sha256(
             content.encode("utf-8")
         ).hexdigest()
 
     @staticmethod
-    def generate_chunk_id(source, chunk_index, content):
-        """Generate deterministic ID for each chunk."""
+    def generate_document_id():
 
-        raw_id = f"{source}:{chunk_index}:{content}"
+        return str(uuid.uuid4())
 
-        return hashlib.sha256(
-            raw_id.encode("utf-8")
-        ).hexdigest()
+    @staticmethod
+    def generate_chunk_id(
+        document_id,
+        document_hash,
+        chunk_index
+    ):
 
-    def get_existing_documents(self):
-        """Read indexed document metadata from ChromaDB."""
+        return str(
+            uuid.uuid5(
+                uuid.NAMESPACE_URL,
+                f"{document_id}:{document_hash}:{chunk_index}"
+            )
+        )
 
-        result = self.vector_store.get(
+    def extract_document(self, file_path):
+
+        file_path = Path(file_path)
+
+        extension = file_path.suffix.lower()
+        source = file_path.name
+
+        documents = []
+
+        if extension == ".pdf":
+
+            reader = PdfReader(str(file_path))
+
+            for page_number, page in enumerate(
+                reader.pages,
+                start=1
+            ):
+
+                content = page.extract_text() or ""
+
+                if content.strip():
+
+                    documents.append(
+                        Document(
+                            page_content=content,
+                            metadata={
+                                "source": source,
+                                "page": page_number
+                            }
+                        )
+                    )
+
+        elif extension in [".txt", ".md"]:
+
+            content = file_path.read_text(
+                encoding="utf-8"
+            )
+
+            documents.append(
+                Document(
+                    page_content=content,
+                    metadata={
+                        "source": source
+                    }
+                )
+            )
+
+        elif extension == ".docx":
+
+            docx_document = DocxDocument(
+                str(file_path)
+            )
+
+            content = "\n".join(
+                paragraph.text
+                for paragraph in docx_document.paragraphs
+                if paragraph.text.strip()
+            )
+
+            documents.append(
+                Document(
+                    page_content=content,
+                    metadata={
+                        "source": source
+                    }
+                )
+            )
+
+        else:
+
+            raise ValueError(
+                f"Unsupported file extension: {extension}"
+            )
+
+        if not any(
+            document.page_content.strip()
+            for document in documents
+        ):
+
+            raise ValueError(
+                f"No extractable text found in {source}"
+            )
+
+        return documents
+
+    def index_document(
+        self,
+        file_path,
+        document_id=None,
+        origin="upload",
+        folder_id=None
+    ):
+
+        file_path = Path(file_path)
+
+        if not file_path.is_file():
+
+            raise FileNotFoundError(file_path)
+
+        if document_id is None:
+
+            document_id = self.generate_document_id()
+
+        extracted_documents = self.extract_document(
+            file_path
+        )
+
+        full_content = "\n".join(
+            document.page_content
+            for document in extracted_documents
+        )
+
+        document_hash = self.calculate_hash(
+            full_content
+        )
+
+        # Avoid re-embedding an unchanged document.
+        existing = self.vector_store.get(
+            where={
+                "document_id": document_id
+            },
             include=["metadatas"]
         )
 
-        existing = {}
-
-        for metadata in result.get("metadatas", []):
-            if not metadata:
-                continue
-
-            source = metadata.get("source")
-            document_hash = metadata.get("document_hash")
-
-            if source and document_hash:
-                existing[source] = document_hash
-
-        return existing
-
-    def process_document(self, file_path):
-        """Load, split and index one document."""
-
-        source = file_path.name
-
-        content = file_path.read_text(
-            encoding="utf-8"
+        existing_metadata = (
+            existing.get("metadatas") or []
         )
 
-        document_hash = self.calculate_hash(content)
+        if existing_metadata:
 
-        # Check if the document has already been indexed
-        existing = self.get_existing_documents()
-
-        if existing.get(source) == document_hash:
-            print(f"[SKIP] Unchanged: {source}")
-            return
-
-        # Remove old chunks if the document has changed
-        if source in existing:
-            print(f"[UPDATE] Modified: {source}")
-
-            self.vector_store.delete(
-                where={"source": source}
+            existing_hash = existing_metadata[0].get(
+                "document_hash"
             )
-        else:
-            print(f"[NEW] Indexing: {source}")
 
-        document = Document(
-            page_content=content,
-            metadata={
-                "source": source,
-                "document_hash": document_hash
-            }
-        )
+            if existing_hash == document_hash:
+
+                return {
+                    "document_id": document_id,
+                    "source": file_path.name,
+                    "chunks": len(existing["ids"]),
+                    "status": "unchanged"
+                }
+
+        # Capture old IDs before adding replacement chunks.
+        old_ids = existing.get("ids") or []
 
         chunks = self.splitter.split_documents(
-            [document]
+            extracted_documents
         )
 
         if not chunks:
-            print(f"[WARNING] No text chunks generated: {source}")
-            return
 
-        # Add chunk-specific metadata
-        for index, chunk in enumerate(chunks):
-            chunk.metadata["chunk_index"] = index
-
-        # Generate deterministic IDs
-        ids = [
-            self.generate_chunk_id(
-                source,
-                index,
-                chunk.page_content
+            raise ValueError(
+                "Document produced no text chunks."
             )
-            for index, chunk in enumerate(chunks)
-        ]
 
-        # Generate embeddings and save vectors
+        ids = []
+
+        for index, chunk in enumerate(chunks):
+
+            metadata = {
+                "document_id": document_id,
+                "document_hash": document_hash,
+                "source": file_path.name,
+                "chunk_index": index,
+                "origin": origin,
+                "file_type": file_path.suffix.lower(),
+                "folder_id": folder_id
+            }
+
+            if "page" in chunk.metadata:
+
+                metadata["page"] = chunk.metadata["page"]
+
+            chunk.metadata = metadata
+
+            ids.append(
+                self.generate_chunk_id(
+                    document_id,
+                    document_hash,
+                    index
+                )
+            )
+
+        # Add new chunks first. Existing chunks remain available
+        # if embedding or insertion fails.
         self.vector_store.add_documents(
             documents=chunks,
             ids=ids
         )
 
-        print(
-            f"[SUCCESS] Indexed {source}: "
-            f"{len(chunks)} chunks"
-        )
+        # Remove previous chunks only after successful insertion.
+        if old_ids:
 
-    def remove_deleted_documents(self):
-        """Remove indexed documents no longer present in data/."""
+            self.vector_store.delete(
+                ids=old_ids
+            )
 
-        existing = self.get_existing_documents()
-
-        current_files = {
-            file_path.name
-            for file_path in DATA_DIR.glob("*.txt")
+        return {
+            "document_id": document_id,
+            "source": file_path.name,
+            "chunks": len(chunks),
+            "status": "indexed"
         }
 
-        for source in existing:
+    def list_documents(self):
 
-            if source not in current_files:
+        result = self.vector_store.get(
+            include=["metadatas"]
+        )
 
-                print(f"[DELETE] Removed source: {source}")
+        grouped = {}
 
-                self.vector_store.delete(
-                    where={"source": source}
-                )
+        for metadata in result.get("metadatas") or []:
+
+            if not metadata:
+                continue
+
+            source = metadata.get(
+                "source",
+                "Unknown"
+            )
+
+            document_id = metadata.get(
+                "document_id",
+                f"legacy:{source}"
+            )
+
+            if document_id not in grouped:
+
+                grouped[document_id] = {
+                    "document_id": document_id,
+                    "source": source,
+                    "chunks": 0,
+                    "origin": metadata.get(
+                        "origin",
+                        "legacy"
+                    ),
+                    "file_type": metadata.get(
+                        "file_type",
+                        Path(source).suffix.lower()
+                    ),
+                    "folder_id": metadata.get("folder_id")
+                }
+
+            grouped[document_id]["chunks"] += 1
+
+        return sorted(
+            grouped.values(),
+            key=lambda item: item["source"].lower()
+        )
+
+    def migrate_legacy_document_ids(self) -> None:
+        """Tag legacy Chroma chunks so account-scoped retrieval can filter them."""
+        result = self.vector_store.get(include=["metadatas"])
+        ids = result.get("ids") or []
+        metadatas = result.get("metadatas") or []
+        update_ids = []
+        update_metadatas = []
+
+        for chroma_id, metadata in zip(ids, metadatas):
+            if not metadata or metadata.get("document_id"):
+                continue
+            source = metadata.get("source")
+            if not source:
+                continue
+            update_ids.append(chroma_id)
+            update_metadatas.append(
+                {
+                    **metadata,
+                    "document_id": f"legacy:{source}",
+                }
+            )
+
+        if update_ids:
+            self.vector_store._collection.update(
+                ids=update_ids,
+                metadatas=update_metadatas,
+            )
+
+    def delete_document(self, document_id):
+
+        if document_id.startswith("legacy:"):
+
+            source = document_id.removeprefix(
+                "legacy:"
+            )
+
+            result = self.vector_store.get(
+                where={
+                    "source": source
+                },
+                include=["metadatas"]
+            )
+
+        else:
+
+            result = self.vector_store.get(
+                where={
+                    "document_id": document_id
+                },
+                include=["metadatas"]
+            )
+
+        ids = result.get("ids") or []
+
+        if not ids:
+
+            return {
+                "document_id": document_id,
+                "deleted_chunks": 0
+            }
+
+        self.vector_store.delete(
+            ids=ids
+        )
+
+        return {
+            "document_id": document_id,
+            "deleted_chunks": len(ids)
+        }
+
+    def process_document(self, file_path):
+
+        file_path = Path(file_path)
+
+        # Stable ID for files in the local data directory.
+        document_id = str(
+            uuid.uuid5(
+                uuid.NAMESPACE_URL,
+                f"local-rag:{file_path.name}"
+            )
+        )
+
+        return self.index_document(
+            file_path=file_path,
+            document_id=document_id,
+            origin="local"
+        )
 
     def run(self):
-        """Execute incremental document ingestion."""
 
         DATA_DIR.mkdir(
             parents=True,
             exist_ok=True
         )
 
-        files = list(DATA_DIR.glob("*.txt"))
+        files = [
+            path
+            for path in DATA_DIR.iterdir()
+            if path.is_file()
+            and path.suffix.lower() in [
+                ".txt",
+                ".md",
+                ".pdf",
+                ".docx"
+            ]
+        ]
 
-        if not files:
-            raise ValueError(
-                "No TXT documents found in data/"
-            )
+        results = []
 
-        print("\n[INGESTION] Starting document synchronization...\n")
-
-        # Remove deleted source documents
-        self.remove_deleted_documents()
-
-        # Process new and modified documents
         for file_path in files:
-            self.process_document(file_path)
 
-        print("\n[INGESTION] Synchronization completed.")
-
-        return self.vector_store
-=======
-    def load_documents(self):
-
-        documents = []
-
-        for file_path in DATA_DIR.glob("*.txt"):
-
-            content = file_path.read_text(encoding="utf-8")
-
-            documents.append(
-                Document(
-                    page_content=content,
-                    metadata={
-                        "source": file_path.name
-                    }
-                )
+            results.append(
+                self.process_document(file_path)
             )
 
-        if not documents:
-            raise ValueError("No documents found in data directory.")
-
-        print(f"[INFO] Loaded {len(documents)} documents.")
-
-        return documents
-
-    def split_documents(self, documents):
-
-        splitter = RecursiveCharacterTextSplitter(
-            chunk_size=500,
-            chunk_overlap=100
-        )
-
-        chunks = splitter.split_documents(documents)
-
-        print(f"[INFO] Generated {len(chunks)} chunks.")
-
-        return chunks
-
-    def create_vector_store(self, chunks):
-
-        # Reset collection to avoid duplicate chunks
-        self.vector_store.reset_collection()
-
-        self.vector_store.add_documents(chunks)
-
-        print("[INFO] Documents embedded and stored in ChromaDB.")
-
-        return self.vector_store
-
-    def run(self):
-
-        documents = self.load_documents()
-
-        chunks = self.split_documents(documents)
-
-        vector_store = self.create_vector_store(chunks)
-
-        return vector_store
->>>>>>> origin/main
+        return {
+            "processed": len(results),
+            "results": results,
+            "vector_store": self.vector_store
+        }

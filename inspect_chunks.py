@@ -6,7 +6,8 @@ def main():
 
     # Initialize ingestion and connect to ChromaDB
     ingestion = DocumentIngestion()
-    vector_store = ingestion.run()
+    result = ingestion.run()
+    vector_store = result["vector_store"]
 
     # Retrieve all indexed records
     records = vector_store.get(
@@ -34,3 +35,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+p

@@ -1,0 +1,331 @@
+import os
+from contextlib import asynccontextmanager
+import time
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from src.ingestion import DocumentIngestion
+from src.rag import RAGApplication
+from config import config, reload as config_reload
+
+from backend.app.api.auth import router as auth_router, require_admin
+from backend.app.api.chat import router as chat_router
+from backend.app.api.models import router as models_router
+from backend.app.api.documents import router as documents_router
+from backend.app.api.users import router as users_router
+from backend.app.services.rag_service import RAGService
+from backend.app.memory import ChatMemory
+from backend.app.security import hash_auth_token
+from backend.app.metrics import (
+    HTTP_REQUESTS_TOTAL,
+    HTTP_REQUEST_DURATION_SECONDS,
+    prometheus_output,
+    _counter,
+    _histogram,
+    track_http_request,
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Initialize RAG components once when FastAPI starts.
+    """
+
+    print("[STARTUP] Initializing document ingestion...")
+
+    ingestion = DocumentIngestion()
+
+    # Store the ingestion service for document management APIs.
+    app.state.ingestion = ingestion
+
+    # Reuse the existing ChromaDB collection.
+    # Do not call ingestion.run() here because it may duplicate
+    # legacy documents or change the existing index.
+    app.state.vector_store = ingestion.vector_store
+
+    print("[STARTUP] Initializing chat memory (SQLite)...")
+
+    chat_memory = ChatMemory()
+    app.state.chat_memory = chat_memory
+
+    print("[STARTUP] Initializing RAG application...")
+
+    rag_application = RAGApplication(
+        ingestion.vector_store
+    )
+
+    print("[STARTUP] Initializing RAG service...")
+
+    app.state.rag_service = RAGService(
+        rag_application
+    )
+
+    print("[STARTUP] RAG service initialized successfully!")
+
+    yield
+
+    print("[SHUTDOWN] FastAPI shutting down...")
+
+
+app = FastAPI(
+    title="Local RAG Document Assistant",
+    description="Local-first RAG chatbot API",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+
+PUBLIC_AUTH_PATHS = {
+    "/api/auth/setup-status",
+    "/api/auth/setup",
+    "/api/auth/login",
+}
+
+
+@app.middleware("http")
+async def authenticate_api_requests(request: Request, call_next):
+    if (
+        request.method == "OPTIONS"
+        or not request.url.path.startswith("/api/")
+        or request.url.path in PUBLIC_AUTH_PATHS
+    ):
+        return await call_next(request)
+
+    authorization = request.headers.get("authorization", "")
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Authentication required."},
+        )
+
+    memory = getattr(request.app.state, "chat_memory", None)
+    if memory is None:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Chat memory store is not initialized."},
+        )
+
+    user = await run_in_threadpool(
+        memory.get_user_for_token,
+        hash_auth_token(token.strip()),
+    )
+    if user is None:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Your session is invalid or has expired."},
+        )
+
+    request.state.current_user = user
+    return await call_next(request)
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://localhost:5176",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5176",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def track_request_metrics(request: Request, call_next):
+    """Track HTTP request count and latency for Prometheus."""
+    start = time.perf_counter()
+    method = request.method
+    endpoint = request.url.path
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    except Exception:
+        status_code = 500
+        raise
+    finally:
+        duration = time.perf_counter() - start
+        _counter(
+            HTTP_REQUESTS_TOTAL,
+            {"method": method, "endpoint": endpoint, "status_code": str(status_code)},
+        )
+        _histogram(
+            HTTP_REQUEST_DURATION_SECONDS,
+            duration,
+            {"method": method, "endpoint": endpoint},
+        )
+
+
+# Register API routers.
+app.include_router(auth_router)
+app.include_router(users_router)
+app.include_router(chat_router)
+app.include_router(models_router)
+app.include_router(documents_router)
+
+
+@app.get("/")
+def root():
+    return {
+        "message": "Local RAG Document Assistant API"
+    }
+
+
+@app.get("/health")
+def health(request: Request):
+
+    # Check Ollama connectivity via the models router logic.
+    ollama_status = "unavailable"
+    try:
+        import json
+        from urllib.error import HTTPError, URLError
+        from urllib.request import Request as UrlRequest, urlopen
+
+        # ollama_base_url = "http://127.0.0.1:11434"
+        ollama_base_url = os.getenv(
+            "OLLAMA_BASE_URL",
+            "http://127.0.0.1:11434"
+        )
+        url = f"{ollama_base_url.rstrip('/')}/api/tags"
+        req = UrlRequest(
+            url,
+            headers={"Accept": "application/json"},
+            method="GET",
+        )
+        with urlopen(req, timeout=3) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        models = payload.get("models", [])
+        ollama_status = "healthy" if models else "no_models"
+    except Exception:
+        ollama_status = "unavailable"
+
+    # Check ChromaDB connectivity.
+    chromadb_status = "unavailable"
+    try:
+        vector_store = request.app.state.vector_store
+        vector_store.get(include=["metadatas"], limit=1)
+        chromadb_status = "healthy"
+    except Exception:
+        chromadb_status = "unavailable"
+
+    # Check chat memory (SQLite).
+    memory_status = "unavailable"
+    try:
+        memory = request.app.state.chat_memory
+        memory.list_sessions()
+        memory_status = "healthy"
+    except Exception:
+        memory_status = "unavailable"
+
+    all_healthy = (
+        ollama_status == "healthy"
+        and chromadb_status == "healthy"
+        and memory_status == "healthy"
+    )
+
+    return JSONResponse(
+    status_code=200 if all_healthy else 503,
+    content={
+        "status": "healthy" if all_healthy else "degraded",
+        "ollama": ollama_status,
+        "chromadb": chromadb_status,
+        "chat_memory": memory_status,
+    },
+)
+
+
+@app.get("/metrics", tags=["Monitoring"])
+def metrics():
+    """Prometheus metrics endpoint.
+
+    Scrape this endpoint from Prometheus to collect HTTP, RAG,
+    cache, and system metrics.
+    """
+    return PlainTextResponse(
+        content=prometheus_output(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
+
+
+class ReloadModelsRequest(BaseModel):
+    """Request to reload models and configuration from environment."""
+
+    confirm: bool = Field(
+        False,
+        description=(
+            "Set to true to confirm that you understand changing the "
+            "embedding model may require re-indexing documents."
+        ),
+    )
+
+
+class ReloadModelsResponse(BaseModel):
+    config: dict
+    ingestion: dict
+    rag: dict
+
+
+@app.post(
+    "/admin/reload-models",
+    response_model=ReloadModelsResponse,
+    tags=["Admin"],
+)
+async def reload_models(
+    body: ReloadModelsRequest,
+    request: Request,
+):
+    """
+    Hot-swap models and configuration without restarting the server.
+
+    Requires administrator privileges.  Re-reads environment variables,
+    re-initializes the embedding model, LLM, and reranker, and rebuilds
+    the ChromaDB collection if the embedding dimension changed.
+
+    Warning: changing the embedding model changes the vector dimension.
+    Existing indexed documents must be re-embedded (call
+    ``POST /admin/reindex`` or restart ingestion) for retrieval to work
+    correctly with the new model.
+    """
+
+    require_admin(request)
+
+    if not body.confirm:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Set confirm=true to acknowledge that changing models "
+                "may require re-indexing documents."
+            ),
+        )
+
+    # Re-read environment variables into config.
+    config_reload()
+
+    # Re-initialize ingestion (embeddings + ChromaDB).
+    ingestion_result = await run_in_threadpool(
+        request.app.state.ingestion.reload_models
+    )
+
+    # Re-initialize RAG application (LLM + reranker).
+    rag_result = await run_in_threadpool(
+        request.app.state.rag_service.rag.reload_models
+    )
+
+    return {
+        "config": {
+            "llm_model": config.llm_model,
+            "embedding_model": config.embedding_model,
+            "reranker_model": config.reranker_model,
+        },
+        "ingestion": ingestion_result,
+        "rag": rag_result,
+    }

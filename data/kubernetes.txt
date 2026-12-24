@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 KUBERNETES ARCHITECTURE
 
 Kubernetes is an open-source container orchestration platform.
@@ -131,7 +130,7 @@ HORIZONTAL POD AUTOSCALER
 The Horizontal Pod Autoscaler (HPA) automatically adjusts the number of Pod replicas.
 It can scale workloads based on observed metrics such as CPU and memory utilization.
 The HPA periodically evaluates metrics and updates the desired replica count.
-=======
+
 Kubernetes is an open-source container orchestration
 platform used to deploy, scale, and manage containerized
 applications.
@@ -152,6 +151,3 @@ custom metrics.
 ConfigMaps store non-confidential configuration data.
 Secrets store sensitive information such as passwords
 and API keys.
-
-I have 30 questions about kubernetes.
->>>>>>> origin/main

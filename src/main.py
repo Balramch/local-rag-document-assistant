@@ -11,7 +11,8 @@ def main():
 
     # Step 1: Synchronize documents
     ingestion = DocumentIngestion()
-    vector_store = ingestion.run()
+    result = ingestion.run()
+    vector_store = result["vector_store"]
 
     # Step 2: Initialize RAG application
     rag = RAGApplication(vector_store)

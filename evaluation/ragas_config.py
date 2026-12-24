@@ -9,7 +9,7 @@ Uses:
 
 No cloud API key is required.
 """
-
+import os
 from openai import OpenAI
 from ragas.llms import llm_factory
 from ragas.embeddings import HuggingFaceEmbeddings
@@ -19,11 +19,21 @@ from ragas.embeddings import HuggingFaceEmbeddings
 # Configuration
 # --------------------------------------------------
 
-OLLAMA_BASE_URL = "http://localhost:11434/v1"
+OLLAMA_BASE_URL = os.getenv(
+    "OLLAMA_BASE_URL",
+    "http://127.0.0.1:11434"
+)
 
-EVALUATOR_MODEL = "qwen3:8b"
+EVALUATOR_MODEL = os.getenv(
+    "EVALUATOR_MODEL",
+    "llama3.1:8b"
+)
+EMBEDDING_MODEL = os.getenv(
+    "EMBEDDING_MODEL",
+    "BAAI/bge-m3"
+)
 
-EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
+# EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 
 
 # --------------------------------------------------
@@ -61,7 +71,7 @@ def get_evaluator_llm():
 
 def get_evaluator_embeddings():
     return HuggingFaceEmbeddings(
-        model="BAAI/bge-small-en-v1.5",
+        model="BAAI/bge-m3",
     )
 
 # --------------------------------------------------

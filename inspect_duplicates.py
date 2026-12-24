@@ -6,7 +6,8 @@ from src.ingestion import DocumentIngestion
 
 def main():
     ingestion = DocumentIngestion()
-    vector_store = ingestion.run()
+    result = ingestion.run()
+    vector_store = result["vector_store"]
 
     records = vector_store.get(
         include=["documents", "metadatas"]

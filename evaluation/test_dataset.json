@@ -1,25 +1,112 @@
-
 [
   {
     "id": "q1",
-    "question": "What are the main Kubernetes control plane components?",
-    "relevant_chunk_ids": [
-      "REPLACE_WITH_ACTUAL_CHUNK_ID_1",
-      "REPLACE_WITH_ACTUAL_CHUNK_ID_2"
-    ]
+    "question": "What is Docker?",
+    "relevant_chunk_ids": ["748c0f93-6d32-4b1e-b7ce-574671f5f773", "b7c0a0df-9e72-4a53-a12d-23e5041d1481"]
   },
   {
     "id": "q2",
-    "question": "What is a Kubernetes Pod?",
-    "relevant_chunk_ids": [
-      "REPLACE_WITH_ACTUAL_CHUNK_ID_3"
-    ]
+    "question": "What is the Docker client?",
+    "relevant_chunk_ids": ["afaab302-5ba2-4e8e-aff2-a92e350de3cc"]
   },
   {
     "id": "q3",
-    "question": "What is Docker container networking?",
-    "relevant_chunk_ids": [
-      "REPLACE_WITH_ACTUAL_CHUNK_ID_4"
-    ]
+    "question": "What is the Docker daemon?",
+    "relevant_chunk_ids": ["91bf9b46-6268-4161-b394-a7ef46b281a7"]
+  },
+  {
+    "id": "q4",
+    "question": "What is a Docker image?",
+    "relevant_chunk_ids": ["3eeb6da8-84fc-405c-8008-19bfe4bc9ec5"]
+  },
+  {
+    "id": "q5",
+    "question": "What is a Dockerfile?",
+    "relevant_chunk_ids": ["021ef745-5649-4d67-90db-0d30af9365e6"]
+  },
+  {
+    "id": "q6",
+    "question": "What does the CMD instruction do in a Dockerfile?",
+    "relevant_chunk_ids": ["65240c4e-650b-4735-805d-eac8c873ba4e"]
+  },
+  {
+    "id": "q7",
+    "question": "How does docker build work?",
+    "relevant_chunk_ids": ["e369ce26-75fd-49af-be1f-6e4e76786af8"]
+  },
+  {
+    "id": "q8",
+    "question": "What is a Docker container?",
+    "relevant_chunk_ids": ["e63f781d-7413-4ea2-9feb-b34f6b5cbddb"]
+  },
+  {
+    "id": "q9",
+    "question": "What are Docker network drivers?",
+    "relevant_chunk_ids": ["ed910efc-a8db-463f-a15f-eed3ae71aa0a", "20c52cbf-14fd-478f-ad6a-5846e840be43", "1190649e-d9cb-4a79-9f44-300dc59bb78c", "a5689a29-771a-47bb-9666-2f1317c63dab"]
+  },
+  {
+    "id": "q10",
+    "question": "What is bridge networking in Docker?",
+    "relevant_chunk_ids": ["ed910efc-a8db-463f-a15f-eed3ae71aa0a"]
+  },
+  {
+    "id": "q11",
+    "question": "What is host networking in Docker?",
+    "relevant_chunk_ids": ["20c52cbf-14fd-478f-ad6a-5846e840be43"]
+  },
+  {
+    "id": "q12",
+    "question": "What is none networking in Docker?",
+    "relevant_chunk_ids": ["1190649e-d9cb-4a79-9f44-300dc59bb78c"]
+  },
+  {
+    "id": "q13",
+    "question": "What is Docker port mapping?",
+    "relevant_chunk_ids": ["32a6a821-f28b-46e5-a550-c174b575ed49"]
+  },
+  {
+    "id": "q14",
+    "question": "What are Docker volumes?",
+    "relevant_chunk_ids": ["d983af2d-ffce-483d-9bf3-5574d61759db"]
+  },
+  {
+    "id": "q15",
+    "question": "What are bind mounts in Docker?",
+    "relevant_chunk_ids": ["b3632821-2e8e-4b94-888c-6036bf8b6330"]
+  },
+  {
+    "id": "q16",
+    "question": "What is Docker Compose?",
+    "relevant_chunk_ids": ["b62f8054-c97b-4f8d-a760-61d50427d4e9"]
+  },
+  {
+    "id": "q17",
+    "question": "What are Docker resource limits?",
+    "relevant_chunk_ids": ["3615b94c-0636-4a07-bcca-229584b44157"]
+  },
+  {
+    "id": "q18",
+    "question": "What are Docker environment variables?",
+    "relevant_chunk_ids": ["a5689a29-771a-47bb-9666-2f1317c63dab"]
+  },
+  {
+    "id": "q19",
+    "question": "What are Docker container states?",
+    "relevant_chunk_ids": ["be3cc543-9963-4d07-b79f-6a79fe7f8cf4"]
+  },
+  {
+    "id": "q20",
+    "question": "What skills does Balram Chaudhary have?",
+    "relevant_chunk_ids": ["ec6dd4e3dec99127029c85eb347f2e1eeccd1203e77a7c31d9c302b7d6ad1869", "c98e2b7240077de29543915c14f9495a3e26787ec74dd35ead4f8bded44240bb", "c94ec32e75df9458135db26638a753c017f7dd72d0c91c0d9eece09c5a467072"]
+  },
+  {
+    "id": "q21",
+    "question": "What is the title of the Hacker's Underground Handbook?",
+    "relevant_chunk_ids": ["ec915e89383d152ea979646d25b12d5bf4694d0604bd76eb87c2963dbdb9915f"]
+  },
+  {
+    "id": "q22",
+    "question": "What is password cracking?",
+    "relevant_chunk_ids": ["01ddd20442ad0669d8acda229c44e4d7365558dce2c4f95c5d9565d6d16db3d5"]
   }
 ]

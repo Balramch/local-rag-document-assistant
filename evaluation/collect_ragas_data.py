@@ -10,7 +10,8 @@ from src.dataset import EvaluationDataset
 def main():
     # Initialize the existing RAG application.
     ingestion = DocumentIngestion()
-    vector_store = ingestion.run()
+    result = ingestion.run()
+    vector_store = result["vector_store"]
 
     rag = RAGApplication(vector_store)
 

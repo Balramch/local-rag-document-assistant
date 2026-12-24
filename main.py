@@ -9,15 +9,23 @@ def main():
     print("       LOCAL RAG DOCUMENT ASSISTANT")
     print("=" * 60)
 
-<<<<<<< HEAD
-    # Step 1: Synchronize documents
-    ingestion = DocumentIngestion()
-    vector_store = ingestion.run()
+    # ======================================
+    # STEP 1: Document ingestion
+    # ======================================
 
-    # Step 2: Initialize RAG application
+    ingestion = DocumentIngestion()
+
+    result = ingestion.run()
+    vector_store = result["vector_store"]
+
+    # ======================================
+    # STEP 2: Initialize RAG application
+    # ======================================
+
     rag = RAGApplication(vector_store)
 
-    print("\nRAG application is ready!")
+    print("\n[INFO] RAG application is ready!")
+
     print("\nCommands:")
     print("  /mode mmr")
     print("  /mode similarity")
@@ -25,97 +33,174 @@ def main():
     print("  /source all")
     print("  exit")
 
+    # Application configuration
     search_mode = "mmr"
     source = None
 
+    # ======================================
+    # STEP 3: Interactive CLI
+    # ======================================
+
     while True:
 
-        question = input("\nYou: ").strip()
-=======
-    # STEP 1: Initialize document ingestion
-    ingestion = DocumentIngestion()
+        try:
 
-    # STEP 2: Load, split, embed and store documents
-    vector_store = ingestion.run()
+            question = input("\nYou: ").strip()
 
-    # STEP 3: Initialize RAG application
-    rag = RAGApplication(vector_store)
+            # Exit application
+            if question.lower() in ["exit", "quit"]:
 
-    print("\n[INFO] RAG application is ready!")
-    print("Ask questions about your documents.")
-    print("Type 'exit' to quit.\n")
+                print("\nGoodbye!")
 
-    # STEP 4: Interactive question-answering loop
-    while True:
+                break
 
-        question = input("You: ").strip()
->>>>>>> origin/main
+            # Ignore empty input
+            if not question:
 
-        if question.lower() in ["exit", "quit"]:
-            print("Goodbye!")
-            break
-
-        if not question:
-            continue
-
-<<<<<<< HEAD
-        # Change retrieval mode
-        if question.startswith("/mode "):
-
-            search_mode = question.split(" ", 1)[1].strip()
-
-            if search_mode not in ["mmr", "similarity"]:
-                print("Invalid mode. Use mmr or similarity.")
-                search_mode = "mmr"
                 continue
 
-            print(f"[INFO] Retrieval mode: {search_mode}")
-            continue
+            # ==================================
+            # Change retrieval mode
+            # ==================================
 
-        # Filter by document source
-        if question.startswith("/source "):
+            if question.startswith("/mode "):
 
-            selected_source = question.split(" ", 1)[1].strip()
+                selected_mode = question.split(
+                    " ", 1
+                )[1].strip().lower()
 
-            source = (
-                None if selected_source.lower() == "all"
-                else selected_source
+                if selected_mode not in [
+                    "mmr",
+                    "similarity"
+                ]:
+
+                    print(
+                        "[ERROR] Invalid mode. "
+                        "Use mmr or similarity."
+                    )
+
+                    continue
+
+                search_mode = selected_mode
+
+                print(
+                    f"[INFO] Retrieval mode: {search_mode}"
+                )
+
+                continue
+
+            # ==================================
+            # Change document source
+            # ==================================
+
+            if question.startswith("/source "):
+
+                selected_source = question.split(
+                    " ", 1
+                )[1].strip()
+
+                if not selected_source:
+
+                    print("[ERROR] Please specify a source.")
+
+                    continue
+
+                source = (
+                    None
+                    if selected_source.lower() == "all"
+                    else selected_source
+                )
+
+                print(
+                    f"[INFO] Source filter: "
+                    f"{source or 'All documents'}"
+                )
+
+                continue
+
+            # ==================================
+            # STEP 4: Execute RAG pipeline
+            # ==================================
+
+            print("\n[INFO] Retrieving documents...")
+
+            answer, documents = rag.ask(
+                question=question,
+                source=source,
+                search_mode=search_mode
             )
 
-            print(f"[INFO] Source filter: {source or 'All documents'}")
-            continue
+            # ==================================
+            # STEP 5: Display answer
+            # ==================================
 
-        # Ask RAG
-        answer, documents = rag.ask(
-            question,
-            source=source,
-            search_mode=search_mode
-        )
-=======
-        answer, sources = rag.ask(question)
->>>>>>> origin/main
+            print("\nAssistant:")
 
-        print("\nAssistant:")
-        print(answer)
+            print(answer)
 
-<<<<<<< HEAD
-        print("\nReranked Sources:")
+            # ==================================
+            # STEP 6: Display reranking results
+            # ==================================
 
-        for score, doc in rag.last_results:
+            print("\nReranked Sources:")
 
-            print(f"Reranker score: {float(score):.4f}")
-            print(f"Source: {doc.metadata.get('source')}")
-            print(f"Content: {doc.page_content[:200]}")
-            print("-" * 50)
-=======
-        print("\nRetrieved Sources:")
+            if rag.last_results:
 
-        for doc in sources:
-            print(f"- {doc.metadata.get('source', 'Unknown')}")
+                for score, doc in rag.last_results:
 
-        print("\n" + "=" * 60)
->>>>>>> origin/main
+                    print(
+                        f"\nReranker score: {float(score):.4f}"
+                    )
+
+                    print(
+                        f"Source: "
+                        f"{doc.metadata.get('source', 'Unknown')}"
+                    )
+
+                    print(
+                        f"Content: "
+                        f"{doc.page_content[:200]}"
+                    )
+
+                    print("-" * 50)
+
+            else:
+
+                print("No relevant documents found.")
+
+            # ==================================
+            # STEP 7: Display retrieved sources
+            # ==================================
+
+            print("\nRetrieved Sources:")
+
+            if documents:
+
+                for doc in documents:
+
+                    print(
+                        f"- {doc.metadata.get('source', 'Unknown')}"
+                    )
+
+            else:
+
+                print("No sources retrieved.")
+
+            print("\n" + "=" * 60)
+
+        except KeyboardInterrupt:
+
+            print("\n\n[INFO] Application interrupted.")
+
+            break
+
+        except Exception as error:
+
+            print(
+                f"\n[ERROR] RAG execution failed: {error}"
+            )
 
 
 if __name__ == "__main__":
+
     main()

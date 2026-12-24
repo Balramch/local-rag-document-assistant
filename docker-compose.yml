@@ -1,0 +1,215 @@
+
+# ============================================================================
+# Local RAG Assistant — Docker Compose
+#
+# Services:
+#   ollama    - Local LLM inference
+#   backend   - FastAPI RAG API
+#   frontend  - React SPA served by Nginx
+#   redis     - Optional response cache (--profile cache)
+#
+# Start:
+#   docker compose up -d --build
+#
+# Start with Redis:
+#   docker compose --profile cache up -d --build
+#
+# View logs:
+#   docker compose logs -f
+#
+# ============================================================================
+services:
+
+  # --------------------------------------------------------------------------
+  # Ollama — Local LLM inference
+  # --------------------------------------------------------------------------
+  ollama:
+    image: ollama/ollama:latest
+    container_name: local-rag-ollama
+    restart: unless-stopped
+
+    ports:
+      - "11434:11434"
+
+    volumes:
+      - ollama_data:/root/.ollama
+
+    environment:
+      OLLAMA_HOST: 0.0.0.0
+
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+    networks:
+      - rag_network
+
+  # --------------------------------------------------------------------------
+  # Redis — Optional response caching
+  # --------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: local-rag-redis
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:6379:6379"
+
+    volumes:
+      - redis_data:/data
+
+    command: redis-server --appendonly yes
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+    profiles:
+      - cache
+
+    networks:
+      - rag_network
+
+  # --------------------------------------------------------------------------
+  # Backend — FastAPI RAG API
+  # --------------------------------------------------------------------------
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+
+    container_name: local-rag-backend
+    restart: unless-stopped
+    init: true
+
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+    ports:
+      - "8001:8001"
+
+    volumes:
+      - chroma_data:/chroma_db
+      - upload_data:/app/uploads
+      - ./data:/data:ro
+
+    environment:
+      ENVIRONMENT: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+
+      HOST: 0.0.0.0
+      PORT: 8001
+
+      # Docker service DNS — do not use localhost here.
+      OLLAMA_BASE_URL: http://ollama:11434
+
+      # Redis is optional. Enable caching only when Redis is running.
+      REDIS_URL: redis://redis:6379/0
+
+      CHROMA_DIR: /chroma_db
+      DATA_DIR: /data
+      UPLOAD_DIR: /app/uploads
+
+      # Models
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
+      EMBEDDING_NORMALIZE: ${EMBEDDING_NORMALIZE:-true}
+      RERANKER_MODEL: ${RERANKER_MODEL:-cross-encoder/mmarco-mMiniLMv2-L12-H384-v1}
+      LLM_MODEL: ${LLM_MODEL:-llama3.1:8b}
+
+      # LLM configuration
+      LLM_CONTEXT_WINDOW: ${LLM_CONTEXT_WINDOW:-8192}
+      MAX_OUTPUT_TOKENS: ${MAX_OUTPUT_TOKENS:-1500}
+      TEMPERATURE: ${TEMPERATURE:-0}
+
+      # Retrieval configuration
+      RETRIEVAL_TOP_K: ${RETRIEVAL_TOP_K:-8}
+      MAX_RETRIEVAL_CHUNKS: ${MAX_RETRIEVAL_CHUNKS:-4}
+      MAX_RETRIEVAL_TOKENS: ${MAX_RETRIEVAL_TOKENS:-3500}
+      MIN_RELEVANCE_SCORE: ${MIN_RELEVANCE_SCORE:-0.20}
+      MMR_FETCH_K: ${MMR_FETCH_K:-20}
+      MMR_LAMBDA: ${MMR_LAMBDA:-0.5}
+
+      # Conversation memory
+      MAX_HISTORY_MESSAGES: ${MAX_HISTORY_MESSAGES:-15}
+      MAX_HISTORY_TOKENS: ${MAX_HISTORY_TOKENS:-2000}
+      ENABLE_CONVERSATION_SUMMARY: ${ENABLE_CONVERSATION_SUMMARY:-true}
+      SUMMARY_TRIGGER_MESSAGES: ${SUMMARY_TRIGGER_MESSAGES:-20}
+      SESSION_LIFETIME_DAYS: ${SESSION_LIFETIME_DAYS:-7}
+
+      # Cache configuration
+      ENABLE_RESPONSE_CACHE: ${ENABLE_RESPONSE_CACHE:-false}
+      RESPONSE_CACHE_TTL: ${RESPONSE_CACHE_TTL:-3600}
+
+      # Security
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in your .env file}
+
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - --fail
+        - --silent
+        - http://127.0.0.1:8001/health
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10m
+
+    networks:
+      - rag_network
+
+  # --------------------------------------------------------------------------
+  # Frontend — React SPA + Nginx reverse proxy
+  # --------------------------------------------------------------------------
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+
+    container_name: local-rag-frontend
+    restart: unless-stopped
+
+    depends_on:
+      backend:
+        condition: service_healthy
+
+    ports:
+      - "80:80"
+
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - --quiet
+        - --tries=1
+        - --spider
+        - http://127.0.0.1:80/
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+    networks:
+      - rag_network
+
+# ============================================================================
+# Networks
+# ============================================================================
+networks:
+  rag_network:
+    driver: bridge
+
+# ============================================================================
+# Persistent volumes
+# ============================================================================
+volumes:
+  ollama_data:
+  chroma_data:
+  upload_data:
+  redis_data:

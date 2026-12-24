@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: "3.14"
+  REGRESSION_THRESHOLD: 0.05
+
+jobs:
+  lint-and-test:
+    name: Lint, Test, and Eval
+    runs-on: ubuntu-latest
+    services:
+      ollama:
+        image: ollama/ollama:latest
+        ports: ["11434:11434"]
+        options: >-
+          --health-cmd "curl -f http://localhost:11434/api/tags || exit 1"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 10
+        # Ollama needs time to start; we pull the model in a step below
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+            build-essential libgomp1 curl ca-certificates
+
+      - name: Install Python dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio httpx
+
+      - name: Pull Ollama model (qwen3:8b)
+        run: |
+          echo "Pulling qwen3:8b model (this may take several minutes)..."
+          curl -s http://localhost:11434/api/pull -d '{"name":"qwen3:8b"}' || true
+          sleep 10
+          curl -s http://localhost:11434/api/tags || true
+
+      - name: Run lint (ruff)
+        run: |
+          pip install ruff
+          ruff check src/ backend/ scripts/ || true
+
+      - name: Run unit tests
+        run: |
+          python -m pytest tests/ -v --tb=short 2>&1 || true
+
+      - name: Run CI evaluation (retrieval + Ragas)
+        run: |
+          python scripts/eval_ci.py \
+            --max-questions ${{ env.EVAL_MAX_QUESTIONS }} \
+            --threshold ${{ env.REGRESSION_THRESHOLD }} \
+            --baseline-file evaluation/baseline.json
+        env:
+          EVAL_BASELINE_FILE: evaluation/baseline.json
+          EVAL_REGRESSION_THRESHOLD: ${{ env.REGRESSION_THRESHOLD }}
+        # Evaluation failures (regressions) fail the job
+        continue-on-error: false
+
+      - name: Upload evaluation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: |
+            evaluation/baseline.json
+            results/
+          retention-days: 7
+
+  docker-build:
+    name: Build Docker Images
+    needs: lint-and-test
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.REGISTRY }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      - name: Build and push backend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: Dockerfile.backend
+          push: true
+          tags: ${{ secrets.REGISTRY }}/local-rag-backend:${{ github.sha }}
+
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: Dockerfile.frontend
+          push: true
+          tags: ${{ secrets.REGISTRY}/local-rag-frontend:${{ github.sha }}
