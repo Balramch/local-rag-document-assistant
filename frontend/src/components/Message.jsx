@@ -32,6 +32,37 @@ function renderInlineText(text, keyPrefix) {
   });
 }
 
+async function copyToClipboard(text) {
+  // Try modern clipboard API first
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall through to fallback
+    }
+  }
+
+  // Fallback: use document.execCommand for older/less secure browsers
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.style.position = "fixed";
+    textarea.style.left = "-9999px";
+    textarea.style.top = "-9999px";
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    const success = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    if (!success) {
+      throw new Error("execCommand copy failed");
+    }
+  } catch (execErr) {
+    throw new Error("Clipboard is not available in this browser.");
+  }
+}
+
 function stripMarkdown(text) {
   return text
     // Remove code blocks ```...```
@@ -237,7 +268,7 @@ export function Message({
 
   async function handleCopy() {
     try {
-      await navigator.clipboard.writeText(stripMarkdown(message.content));
+      await copyToClipboard(stripMarkdown(message.content));
       showCopyStatus("Copied!");
     } catch {
       showCopyStatus("Copy failed");
@@ -245,7 +276,9 @@ export function Message({
   }
 
   function handleReplyWith() {
-    navigator.clipboard.writeText(stripMarkdown(message.content));
+    copyToClipboard(stripMarkdown(message.content)).catch(() => {
+      // Ignore clipboard errors for reply-with
+    });
     if (onReplyWith) {
       onReplyWith(message);
     }
@@ -464,7 +497,9 @@ export function Message({
                             className="icon-button copy-source-button"
                             onClick={(event) => {
                               event.stopPropagation();
-                              navigator.clipboard.writeText(source.content);
+                              copyToClipboard(source.content).catch(() => {
+                                // Ignore clipboard errors for source copy
+                              });
                             }}
                             title="Copy source content"
                             aria-label="Copy source content"

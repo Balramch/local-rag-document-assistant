@@ -110,6 +110,12 @@ export async function uploadDocument(file, folderId = null) {
   return response.json();
 }
 
+export async function fetchUploadStatus(uploadId) {
+  return request(
+    `/api/documents/upload/${encodeURIComponent(uploadId)}/status`
+  );
+}
+
 export async function deleteDocument(documentId) {
   const response = await fetch(
     `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}`,
@@ -384,6 +390,15 @@ export async function setupFirstAdmin(payload) {
 
 export async function login(payload) {
   const data = await request("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  sessionStorage.setItem(AUTH_TOKEN_KEY, data.token);
+  return data.user;
+}
+
+export async function signup(payload) {
+  const data = await request("/api/auth/signup", {
     method: "POST",
     body: JSON.stringify(payload),
   });

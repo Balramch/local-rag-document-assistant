@@ -12,7 +12,7 @@ export function FolderModal({
 }) {
   const [folderName, setFolderName] = useState("");
   const [selectedFolderIdState, setSelectedFolderId] = useState(
-    folders[0]?.folder_id ?? ""
+    folders[0]?.folder_id ?? null
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -21,7 +21,7 @@ export function FolderModal({
     (folder) => folder.folder_id === selectedFolderIdState
   )
     ? selectedFolderIdState
-    : folders[0]?.folder_id ?? "";
+    : folders[0]?.folder_id ?? null;
 
   if (!isOpen) return null;
 

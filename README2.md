@@ -6,7 +6,7 @@
 [![Python 3.14+](https://img.shields.io/badge/python-3.14+-blue)](https://python.org)
 [![React 19](https://img.shields.io/badge/react-19-61dafb)](https://reactjs.org)
 [![FastAPI](https://img.shields.io/badge/fastapi-1.0+-009688)](https://fastapi.tiangolo.com)
-[![Ollama](https://img.shields.io/badge/ollama-qwen3:8b-5c3c3c)](https://ollama.com)
+[![Ollama](https://img.shields.io/badge/ollama-llama3.1:8b-5c3c3c)](https://ollama.com)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 ---
@@ -56,7 +56,7 @@ Most AI assistants send your data to the cloud. **Local RAG keeps everything on 
 │                      RAG PIPELINE                               │
 │  ┌─────────────┐  ┌──────────────┐  ┌─────────────────────┐   │
 │  │  RETRIEVE   │  │   RERANK     │  │    GENERATE           │   │
-│  │  MMR /      │  │   Cross-     │  │   Ollama (qwen3:8b)   │   │
+│  │  MMR /      │  │   Cross-     │  │   Ollama (llama3.1:8b)   │   │
 │  │  Similarity │  │   Encoder    │  │   Streaming output    │   │
 │  └─────────────┘  └──────────────┘  └─────────────────────┘   │
 │         │               │                   │                   │
@@ -142,7 +142,7 @@ by `LLM_MODEL` in your environment before starting the application.
 ```bash
 uv sync
 ollama serve
-ollama pull qwen3:8b
+ollama pull llama3.1:8b
 ```
 
 Start the backend in one terminal:
@@ -170,7 +170,7 @@ Open **http://127.0.0.1:5173**.
   points to the backend itself.
 - **No models appear in the app:** pull the configured model inside the
   Ollama container, for example
-  `docker compose exec ollama ollama pull qwen3:8b`.
+  `docker compose exec ollama ollama pull llama3.1:8b`.
 - **Document upload returns HTTP 413:** uploads are limited to 20 MB; Nginx
   allows a little extra for multipart request overhead.
 

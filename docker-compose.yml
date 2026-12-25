@@ -97,6 +97,7 @@ services:
     volumes:
       - chroma_data:/chroma_db
       - upload_data:/app/uploads
+      - chat_memory_data:/app/chat_memory
       - ./data:/data:ro
 
     environment:
@@ -115,6 +116,7 @@ services:
       CHROMA_DIR: /chroma_db
       DATA_DIR: /data
       UPLOAD_DIR: /app/uploads
+      CHAT_HISTORY_DB_PATH: /app/chat_memory/chat_history.db
 
       # Models
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
@@ -212,4 +214,5 @@ volumes:
   ollama_data:
   chroma_data:
   upload_data:
+  chat_memory_data:
   redis_data:

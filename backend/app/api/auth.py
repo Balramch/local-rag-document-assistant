@@ -31,6 +31,10 @@ class SetupRequest(Credentials):
     name: str = Field(min_length=1, max_length=120)
 
 
+class SignupRequest(Credentials):
+    name: str = Field(min_length=1, max_length=120)
+
+
 class ProfileUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=120)
     email: str | None = Field(default=None, max_length=254)
@@ -149,6 +153,59 @@ async def login(body: Credentials, request: Request):
     if user is None or not valid_password:
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
+    public_user = memory._public_user(user)
+    token = await _issue_token(memory, public_user)
+    return {"token": token, "user": public_user}
+
+
+@router.post("/signup", status_code=201)
+async def signup(body: SignupRequest, request: Request):
+    """Create a new user account. Open to the public."""
+    memory = _get_memory(request)
+
+    # If no users exist yet, this is the first account -> use setup flow
+    user_count = await run_in_threadpool(memory.user_count)
+    if user_count == 0:
+        name = normalize_name(body.name)
+        email = normalize_email(body.email)
+        validate_password(body.password)
+        password_hash = await run_in_threadpool(hash_password, body.password)
+        try:
+            user = await run_in_threadpool(
+                memory.create_first_admin,
+                name,
+                email,
+                password_hash,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        token = await _issue_token(memory, user)
+        return {"token": token, "user": user}
+
+    # Otherwise, create a regular user account
+    name = normalize_name(body.name)
+    email = normalize_email(body.email)
+    validate_password(body.password)
+
+    existing = await run_in_threadpool(memory.get_user_by_email, email)
+    if existing:
+        raise HTTPException(
+            status_code=409, detail="An account with this email already exists."
+        )
+
+    password_hash = await run_in_threadpool(hash_password, body.password)
+    try:
+        user = await run_in_threadpool(
+            memory.create_user,
+            name,
+            email,
+            "user",
+            password_hash,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    # Auto-log in after successful signup
     public_user = memory._public_user(user)
     token = await _issue_token(memory, public_user)
     return {"token": token, "user": public_user}

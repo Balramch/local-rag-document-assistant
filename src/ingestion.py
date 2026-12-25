@@ -31,6 +31,9 @@ EMBEDDING_MODEL = config.embedding_model
 CHUNK_SIZE = 600
 CHUNK_OVERLAP = 120
 
+# Number of chunks to embed in each batch (progress tracking).
+EMBEDDING_BATCH_SIZE = 20
+
 # Nepali (Devanagari) sentence-ending punctuation for better chunking
 NEPALI_SEPARATORS = [
     "\n\n", "\n", "।", "। ", "॥", "॥ ",
@@ -420,7 +423,8 @@ class DocumentIngestion:
         file_path,
         document_id=None,
         origin="upload",
-        folder_id=None
+        folder_id=None,
+        progress_callback=None
     ):
 
         file_path = Path(file_path)
@@ -466,6 +470,9 @@ class DocumentIngestion:
 
             if existing_hash == document_hash:
 
+                if progress_callback:
+                    progress_callback(100, len(existing["ids"]), len(existing["ids"]))
+
                 return {
                     "document_id": document_id,
                     "source": file_path.name,
@@ -487,6 +494,7 @@ class DocumentIngestion:
             )
 
         ids = []
+        total_chunks = len(chunks)
 
         for index, chunk in enumerate(chunks):
 
@@ -514,12 +522,21 @@ class DocumentIngestion:
                 )
             )
 
-        # Add new chunks first. Existing chunks remain available
-        # if embedding or insertion fails.
-        self.vector_store.add_documents(
-            documents=chunks,
-            ids=ids
-        )
+        # Add new chunks in batches so progress can be reported.
+        # Embedding is the slowest part; batching lets callers track progress.
+        for batch_start in range(0, total_chunks, EMBEDDING_BATCH_SIZE):
+            batch_end = min(batch_start + EMBEDDING_BATCH_SIZE, total_chunks)
+            batch_docs = chunks[batch_start:batch_end]
+            batch_ids = ids[batch_start:batch_end]
+
+            self.vector_store.add_documents(
+                documents=batch_docs,
+                ids=batch_ids
+            )
+
+            progress = int((batch_end / total_chunks) * 100)
+            if progress_callback:
+                progress_callback(progress, batch_end, total_chunks)
 
         # Remove previous chunks only after successful insertion.
         if old_ids:

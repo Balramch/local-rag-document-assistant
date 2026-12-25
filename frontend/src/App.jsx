@@ -35,9 +35,11 @@ import {
   fetchCurrentUser,
   setupFirstAdmin,
   login,
+  signup,
   logout,
   clearAuthToken,
   updateCurrentUser,
+  fetchUploadStatus,
 } from "./api";
 import Sidebar from "./components/Sidebar";
 import Message from "./components/Message";
@@ -119,6 +121,8 @@ function App() {
   // Document Upload
   const [selectedFile, setSelectedFile] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadingFileName, setUploadingFileName] = useState("");
 
   // Reply to message (WhatsApp-style)
   const [replyingTo, setReplyingTo] = useState(null);
@@ -244,6 +248,17 @@ function App() {
 
       setAvailableSources(documents);
 
+      // Reset selectedFolderId if it no longer matches any document's folder.
+      // This prevents orphaned folder references from hiding all documents.
+      if (
+        selectedFolderId !== null &&
+        !documents.some(
+          (document) => String(document.folder_id ?? "") === String(selectedFolderId)
+        )
+      ) {
+        setSelectedFolderId(null);
+      }
+
       setSelectedSources((previous) => {
         // Select all documents on initial load.
         if (previous.length === 0 && !newDocumentId) {
@@ -319,7 +334,17 @@ function App() {
   async function fetchFoldersData() {
     try {
       const data = await fetchFolders();
-      setFolders(data.folders || []);
+      const folderList = data.folders || [];
+      setFolders(folderList);
+
+      // Reset selectedFolderId if the selected folder no longer exists.
+      if (
+        selectedFolderId !== null &&
+        !folderList.some((folder) => folder.folder_id === selectedFolderId)
+      ) {
+        setSelectedFolderId(null);
+      }
+
       return true;
     } catch (error) {
       console.error("Folder fetch error:", error);
@@ -482,9 +507,14 @@ function App() {
     setAuthSubmitting(true);
     setAuthError("");
     try {
-      const user = setupRequired
-        ? await setupFirstAdmin(credentials)
-        : await login(credentials);
+      let user;
+      if (credentials.isSignup) {
+        user = setupRequired
+          ? await setupFirstAdmin(credentials)
+          : await signup(credentials);
+      } else {
+        user = await login(credentials);
+      }
       setCurrentUser(user);
       setSetupRequired(false);
     } catch (error) {
@@ -853,30 +883,83 @@ function App() {
   async function uploadPendingFileToFolder(folderId, folderName) {
     if (!pendingFile || isUploading) return;
     setIsUploading(true);
+    setUploadProgress(0);
+    setUploadingFileName(pendingFile.name);
     setUploadMessageState("");
     setApiError("");
 
+    let pollInterval = null;
+
     try {
       const result = await uploadDocument(pendingFile, folderId);
-      setSelectedFolderId(folderId);
-      const documentsRefreshed = await refreshDocuments(result.document_id);
-      const foldersRefreshed = await fetchFoldersData();
+      const uploadId = result.upload_id;
 
-      setSelectedFile(null);
-      setPendingFile(null);
-      setFolderModalOpen(false);
+      // Poll the status endpoint until indexing completes or fails.
+      pollInterval = setInterval(async () => {
+        try {
+          const status = await fetchUploadStatus(uploadId);
+          setUploadProgress(status.progress || 0);
 
-      setUploadMessageState(
-        `${result.source} uploaded successfully to "${folderName}" (${result.chunks} chunks indexed).${
-          documentsRefreshed && foldersRefreshed
-            ? ""
-            : " The lists could not be refreshed."
-        }`
-      );
+          if (status.status === "completed") {
+            clearInterval(pollInterval);
+            pollInterval = null;
+            setIsUploading(false);
+            setUploadProgress(100);
+            setSelectedFolderId(folderId);
+            const documentsRefreshed = await refreshDocuments(result.document_id);
+            const foldersRefreshed = await fetchFoldersData();
+
+            setSelectedFile(null);
+            setPendingFile(null);
+            setFolderModalOpen(false);
+            setUploadingFileName("");
+
+            setUploadMessageState(
+              `${result.source || pendingFile.name} uploaded successfully to "${folderName}" (${
+                status.chunks
+              } chunks indexed).${
+                documentsRefreshed && foldersRefreshed
+                  ? ""
+                  : " The lists could not be refreshed."
+              }`
+            );
+          } else if (status.status === "failed") {
+            clearInterval(pollInterval);
+            pollInterval = null;
+            setIsUploading(false);
+            setUploadProgress(0);
+            setSelectedFile(null);
+            setPendingFile(null);
+            setFolderModalOpen(false);
+            setUploadingFileName("");
+            setUploadMessageState(
+              `Upload failed: ${status.error || "Indexing error."}`
+            );
+            throw new Error(status.error || "Indexing failed.");
+          }
+        } catch (pollError) {
+          if (pollInterval) {
+            clearInterval(pollInterval);
+            pollInterval = null;
+          }
+          setIsUploading(false);
+          setUploadProgress(0);
+          setUploadMessageState(
+            `Upload failed: ${pollError.message || "Status check failed."}`
+          );
+          throw pollError;
+        }
+      }, 2000);
+
     } catch (error) {
+      if (pollInterval) {
+        clearInterval(pollInterval);
+      }
       setUploadMessageState(`Upload failed: ${error.message}`);
       throw error;
     } finally {
+      // isUploading is set to false inside the poll loop on completion/failure.
+      // If we get here without the loop completing, reset it.
       setIsUploading(false);
     }
   }
@@ -1779,6 +1862,12 @@ function App() {
               }}
               disabled={isUploading}
             />
+            {isUploading && uploadProgress > 0 && (
+              <div className="upload-progress" role="progressbar" aria-label="Upload progress" aria-valuenow={uploadProgress} aria-valuemin="0" aria-valuemax="100">
+                <div className="upload-progress-bar" style={{ width: `${uploadProgress}%` }} />
+                <span className="upload-progress-text">{uploadingFileName} — {uploadProgress}%</span>
+              </div>
+            )}
             {replyingTo && (
               <div className="reply-banner">
                 <div className="reply-banner-header">

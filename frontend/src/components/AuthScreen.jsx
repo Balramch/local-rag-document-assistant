@@ -14,38 +14,61 @@ export default function AuthScreen({
   submitting,
   onSubmit,
 }) {
+  const [mode, setMode] = useState("signup");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordError, setPasswordError] = useState("");
 
+  const isSetup = setupRequired && mode === "signup";
+
   async function handleSubmit(event) {
     event.preventDefault();
     setPasswordError("");
-    if (setupRequired && password !== confirmPassword) {
+
+    if (mode === "signup" && password !== confirmPassword) {
       setPasswordError("Passwords do not match.");
       return;
     }
 
     await onSubmit({
-      ...(setupRequired ? { name } : {}),
+      ...(mode === "signup" ? { name, isSignup: true } : {}),
       email,
       password,
     });
+  }
+
+  function toggleMode() {
+    setPasswordError("");
+    setMode(mode === "signup" ? "login" : "signup");
   }
 
   return (
     <main className="auth-page">
       <section className="auth-card">
         <div className="auth-brand-icon">
-          {setupRequired ? <ShieldCheck size={25} /> : <KeyRound size={25} />}
+          {isSetup ? (
+            <ShieldCheck size={25} />
+          ) : mode === "signup" ? (
+            <UserRound size={25} />
+          ) : (
+            <KeyRound size={25} />
+          )}
         </div>
         <p className="auth-eyebrow">LOCAL RAG DOCUMENT ASSISTANT</p>
-        <h1>{setupRequired ? "Set up your workspace" : "Welcome back"}</h1>
+        <h1>
+          {isSetup
+            ? "Create your workspace account"
+            : mode === "signup"
+            ? "Create an account"
+            : "Welcome back"}
+        </h1>
         <p className="auth-description">
-          {setupRequired
+          {isSetup
             ? "Create the administrator account to secure this workspace."
+            : mode === "signup"
+            ? "Join with your email and a password."
             : "Sign in to access your documents and private chat history."}
         </p>
 
@@ -57,7 +80,7 @@ export default function AuthScreen({
         )}
 
         <form className="auth-form" onSubmit={handleSubmit}>
-          {setupRequired && (
+          {mode === "signup" && (
             <label>
               <span>Name</span>
               <div className="auth-input-wrap">
@@ -66,7 +89,7 @@ export default function AuthScreen({
                   autoComplete="name"
                   maxLength={120}
                   onChange={(event) => setName(event.target.value)}
-                  placeholder="Your name"
+                  placeholder="Your full name"
                   required
                   value={name}
                 />
@@ -79,7 +102,7 @@ export default function AuthScreen({
             <div className="auth-input-wrap">
               <Mail size={17} />
               <input
-                autoComplete="email"
+                autoComplete={mode === "signup" ? "new-email" : "email"}
                 maxLength={254}
                 onChange={(event) => setEmail(event.target.value)}
                 placeholder="you@example.com"
@@ -95,11 +118,15 @@ export default function AuthScreen({
             <div className="auth-input-wrap">
               <KeyRound size={17} />
               <input
-                autoComplete={setupRequired ? "new-password" : "current-password"}
-                minLength={setupRequired ? 12 : 1}
+                autoComplete={
+                  mode === "signup" ? "new-password" : "current-password"
+                }
+                minLength={12}
                 onChange={(event) => setPassword(event.target.value)}
                 placeholder={
-                  setupRequired ? "At least 12 characters" : "Enter your password"
+                  mode === "signup"
+                    ? "At least 12 characters"
+                    : "Enter your password"
                 }
                 required
                 type="password"
@@ -108,7 +135,7 @@ export default function AuthScreen({
             </div>
           </label>
 
-          {setupRequired && (
+          {mode === "signup" && (
             <label>
               <span>Confirm password</span>
               <div className="auth-input-wrap">
@@ -130,11 +157,31 @@ export default function AuthScreen({
             {submitting && <LoaderCircle className="auth-spinner" size={17} />}
             {submitting
               ? "Please wait..."
-              : setupRequired
-                ? "Create administrator"
-                : "Sign in"}
+              : isSetup
+              ? "Create workspace account"
+              : mode === "signup"
+              ? "Create account"
+              : "Sign in"}
           </button>
         </form>
+
+        <p className="auth-switch">
+          {mode === "signup" ? (
+            <>
+              Already have an account?{" "}
+              <button type="button" onClick={toggleMode} className="auth-link">
+                Sign in
+              </button>
+            </>
+          ) : (
+            <>
+              Don't have an account?{" "}
+              <button type="button" onClick={toggleMode} className="auth-link">
+                Sign up
+              </button>
+            </>
+          )}
+        </p>
 
         <p className="auth-security-note">
           Your account and documents are managed locally in this workspace.

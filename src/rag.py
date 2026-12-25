@@ -87,9 +87,10 @@ class RAGApplication:
         # Initialize local LLM
         self.llm = ChatOllama(
             model=LLM_MODEL,
-            temperature=0,
-            num_ctx=LLM_CONTEXT_WINDOW,
-            num_predict=MAX_OUTPUT_TOKENS,
+            base_url=config.ollama_base_url,
+            temperature=config.temperature,
+            num_ctx=config.llm_context_window,
+            num_predict=config.max_output_tokens,
         )
 
         # Store the latest reranking results
@@ -119,6 +120,7 @@ class RAGApplication:
         # Re-initialize the LLM.
         self.llm = ChatOllama(
             model=LLM_MODEL,
+            base_url=config.ollama_base_url,
             temperature=config.temperature,
             num_ctx=config.llm_context_window,
             num_predict=config.max_output_tokens,

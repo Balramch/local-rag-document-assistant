@@ -50,7 +50,9 @@ async def lifespan(app: FastAPI):
 
     print("[STARTUP] Initializing chat memory (SQLite)...")
 
-    chat_memory = ChatMemory()
+    chat_memory = ChatMemory(
+        db_path=os.getenv("CHAT_HISTORY_DB_PATH")
+    )
     app.state.chat_memory = chat_memory
 
     print("[STARTUP] Initializing RAG application...")
@@ -84,6 +86,7 @@ PUBLIC_AUTH_PATHS = {
     "/api/auth/setup-status",
     "/api/auth/setup",
     "/api/auth/login",
+    "/api/auth/signup",
 }
 
 
@@ -132,6 +135,8 @@ app.add_middleware(
         "http://localhost:5176",
         "http://127.0.0.1:5173",
         "http://127.0.0.1:5176",
+        "http://localhost",
+        "http://127.0.0.1",
     ],
     allow_credentials=True,
     allow_methods=["*"],

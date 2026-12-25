@@ -1,8 +1,9 @@
 
+import asyncio
 import logging
 import shutil
 import uuid
-
+from threading import Lock
 from pathlib import Path
 
 from fastapi import (
@@ -17,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from backend.app.api.chat import _get_memory
 from backend.app.document_access import get_owned_documents
+from backend.app.services.rag_service import RAGService
 
 
 router = APIRouter(prefix="/api")
@@ -34,6 +36,26 @@ ALLOWED_EXTENSIONS = {
 
 MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
 MAX_PREVIEW_CHARACTERS = 100_000
+
+# ---------------------------------------------------------------------------
+# Upload status tracking (in-memory, survives within a single backend process)
+# ---------------------------------------------------------------------------
+
+_upload_status_store: dict[str, dict] = {}
+_upload_status_lock = Lock()
+
+
+def _set_upload_status(upload_id: str, **fields) -> None:
+    with _upload_status_lock:
+        entry = _upload_status_store.get(upload_id, {})
+        entry.update(fields)
+        entry["upload_id"] = upload_id
+        _upload_status_store[upload_id] = entry
+
+
+def _get_upload_status(upload_id: str) -> dict | None:
+    with _upload_status_lock:
+        return dict(_upload_status_store.get(upload_id, {}))
 
 
 def _legacy_document_pages(ingestion, source: str) -> list[dict]:
@@ -277,12 +299,14 @@ async def upload_document(
     memory = _get_memory(request)
     owner_user_id = _owner_user_id(request)
     documents = await _list_owned_documents(request)
-    if folder_id is not None:
+    # Treat empty string as "no folder" for client-side compatibility.
+    effective_folder_id = folder_id or None
+    if effective_folder_id is not None:
         folders = await run_in_threadpool(memory.get_folders, owner_user_id)
-        if not any(folder["folder_id"] == folder_id for folder in folders):
+        if not any(folder["folder_id"] == effective_folder_id for folder in folders):
             raise HTTPException(status_code=404, detail="Folder not found.")
     duplicate = any(
-        document.get("folder_id") == folder_id
+        document.get("folder_id") == effective_folder_id
         and Path(str(document.get("source") or "")).name.casefold()
         == filename.casefold()
         for document in documents
@@ -294,6 +318,7 @@ async def upload_document(
         )
 
     document_id = str(uuid.uuid4())
+    upload_id = str(uuid.uuid4())
 
     document_directory = UPLOAD_DIR / document_id
     document_directory.mkdir(
@@ -340,17 +365,36 @@ async def upload_document(
             owner_user_id,
         )
         ownership_added = True
-        result = await run_in_threadpool(
-            ingestion.index_document,
-            file_path,
-            document_id,
-            "upload",
-            folder_id,
+
+        # Initialize upload status and start indexing in the background.
+        _set_upload_status(
+            upload_id,
+            status="received",
+            progress=0,
+            filename=filename,
+            document_id=document_id,
+            chunks=0,
+            total_chunks=0,
+            error=None,
+        )
+
+        asyncio.create_task(
+            _index_document_background(
+                upload_id=upload_id,
+                ingestion=ingestion,
+                memory=memory,
+                document_id=document_id,
+                owner_user_id=owner_user_id,
+                folder_id=effective_folder_id,
+                file_path=file_path,
+            )
         )
 
         return {
-            "message": "Document uploaded successfully.",
-            **result,
+            "upload_id": upload_id,
+            "document_id": document_id,
+            "status": "received",
+            "message": "File received. Indexing in the background.",
         }
 
     except HTTPException:
@@ -369,7 +413,7 @@ async def upload_document(
     except Exception as exc:
 
         logger.exception(
-            "Document upload or indexing failed."
+            "Document upload failed."
         )
 
         if ownership_added:
@@ -385,11 +429,96 @@ async def upload_document(
 
         raise HTTPException(
             status_code=500,
-            detail="Document upload or indexing failed.",
+            detail="Document upload failed.",
         ) from exc
 
     finally:
         await file.close()
+
+
+async def _index_document_background(
+    upload_id: str,
+    ingestion,
+    memory,
+    document_id: str,
+    owner_user_id: str,
+    folder_id: str | None,
+    file_path: Path,
+):
+    """Background task to embed and index an uploaded document.
+
+    Runs the slow embedding step outside the request/response cycle so the
+    client gets an immediate response and can poll /status for progress.
+    """
+
+    try:
+
+        def progress_callback(progress: int, chunks_done: int, total_chunks: int):
+            _set_upload_status(
+                upload_id,
+                status="indexing",
+                progress=progress,
+                chunks=chunks_done,
+                total_chunks=total_chunks,
+            )
+
+        result = await run_in_threadpool(
+            ingestion.index_document,
+            file_path,
+            document_id,
+            "upload",
+            folder_id,
+            progress_callback,
+        )
+
+        _set_upload_status(
+            upload_id,
+            status="completed",
+            progress=100,
+            chunks=result.get("chunks", 0),
+            total_chunks=result.get("chunks", 0),
+            document_id=document_id,
+            error=None,
+        )
+
+    except Exception as exc:
+
+        logger.exception(
+            "Background indexing failed for upload %s.",
+            upload_id,
+        )
+        _set_upload_status(
+            upload_id,
+            status="failed",
+            error=str(exc),
+        )
+        # Clean up ownership and files on failure.
+        try:
+
+            await run_in_threadpool(
+                memory.remove_document_owner,
+                document_id,
+                owner_user_id,
+            )
+        except Exception:
+
+            pass
+        try:
+
+            shutil.rmtree(Path(file_path).parent, ignore_errors=True)
+        except Exception:
+
+            pass
+
+
+@router.get("/documents/upload/{upload_id}/status")
+async def upload_status(upload_id: str):
+    """Return the indexing status of an in-progress upload."""
+
+    status = _get_upload_status(upload_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Upload not found.")
+    return status
 
 
 @router.delete("/documents/{document_id}")
