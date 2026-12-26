@@ -76,6 +76,9 @@ Most AI assistants send your data to the cloud. **Local RAG keeps everything on 
 └─────────────────────────────────────────────────────────────────┘
 ```
 
+[![Architecture diagram of balramch/local-rag-document-assistant](https://gitdiagram.com/balramch/local-rag-document-assistant/diagram.png)](https://gitdiagram.com/balramch/local-rag-document-assistant?utm_source=readme&utm_medium=picture)
+
+
 ---
 
 ## 🚀 Quick Start
