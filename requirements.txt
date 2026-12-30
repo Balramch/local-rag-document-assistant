@@ -3,12 +3,13 @@ langchain-core
 langchain-community
 langchain-huggingface
 langchain-chroma
-langchain-ollama
+langchain-openai
 langchain-text-splitters
 sentence-transformers
 chromadb
 ragas
 openai
+cryptography
 fastapi
 uvicorn[standard]
 python-multipart

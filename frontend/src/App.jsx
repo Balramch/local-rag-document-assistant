@@ -40,6 +40,7 @@ import {
   clearAuthToken,
   updateCurrentUser,
   fetchUploadStatus,
+  fetchLLMConfig,
 } from "./api";
 import Sidebar from "./components/Sidebar";
 import Message from "./components/Message";
@@ -47,6 +48,7 @@ import ConfigurationPanel from "./components/ConfigurationPanel";
 import MetricsPanel from "./components/MetricsPanel";
 import ChatComposer from "./components/ChatComposer";
 import FolderModal from "./components/FolderModal";
+import LLMConfigPanel from "./components/LLMConfigPanel";
 import DocumentPreviewModal from "./components/DocumentPreviewModal";
 import UserPages from "./components/UserPages";
 import AuthScreen from "./components/AuthScreen";
@@ -114,6 +116,7 @@ function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [isLoadingChat, setIsLoadingChat] = useState(false);
+  const [streamStatus, setStreamStatus] = useState("");
   const [apiError, setApiError] = useState("");
   const [chatLimitReached, setChatLimitReached] = useState(false);
   const [documentLanguage, setDocumentLanguage] = useState("auto");
@@ -123,6 +126,14 @@ function App() {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadingFileName, setUploadingFileName] = useState("");
+
+  // LLM Configuration
+  const [llmConfig, setLLMConfig] = useState({
+    configured: false,
+    configs: [],
+  });
+  const [llmConfigLoading, setLLMConfigLoading] = useState(false);
+  const [llmConfigOpen, setLlmConfigOpen] = useState(false);
 
   // Reply to message (WhatsApp-style)
   const [replyingTo, setReplyingTo] = useState(null);
@@ -158,6 +169,7 @@ function App() {
   const [selectedSources, setSelectedSources] = useState([]);
   const [documentsLoading, setDocumentsLoading] = useState(true);
   const [documentsError, setDocumentsError] = useState("");
+  const documentRefreshInterval = useRef(null);
 
   // Folders
   const [folders, setFolders] = useState([]);
@@ -234,66 +246,86 @@ function App() {
   // ------------------------------------------------
 
   async function refreshDocuments(newDocumentId = null) {
-    try {
-      setDocumentsLoading(true);
-      setDocumentsError("");
+    // When a specific document was just uploaded, ChromaDB may need a moment
+    // to make it visible to list_documents(). Retry briefly so the sidebar
+    // shows the document immediately instead of requiring a manual refresh.
+    const maxAttempts = newDocumentId ? 4 : 1;
+    const retryDelayMs = 800;
 
-      const data = await fetchDocuments();
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        setDocumentsLoading(true);
+        setDocumentsError("");
 
-      if (!Array.isArray(data.documents)) {
-        throw new Error("Invalid document response.");
-      }
+        const data = await fetchDocuments();
 
-      const documents = data.documents;
-
-      setAvailableSources(documents);
-
-      // Reset selectedFolderId if it no longer matches any document's folder.
-      // This prevents orphaned folder references from hiding all documents.
-      if (
-        selectedFolderId !== null &&
-        !documents.some(
-          (document) => String(document.folder_id ?? "") === String(selectedFolderId)
-        )
-      ) {
-        setSelectedFolderId(null);
-      }
-
-      setSelectedSources((previous) => {
-        // Select all documents on initial load.
-        if (previous.length === 0 && !newDocumentId) {
-          return documents.map((document) => document.document_id);
+        if (!Array.isArray(data.documents)) {
+          throw new Error("Invalid document response.");
         }
 
-        // Remove deleted documents from selection.
-        const validIds = new Set(
-          documents.map((document) => document.document_id)
-        );
+        const documents = data.documents;
+        setAvailableSources(documents);
 
-        const updated = previous.filter((id) => validIds.has(id));
+        // Reset selectedFolderId if it no longer matches any document's folder.
+        // This prevents orphaned folder references from hiding all documents.
+        if (
+          selectedFolderId !== null &&
+          !documents.some(
+            (document) => String(document.folder_id ?? "") === String(selectedFolderId)
+          )
+        ) {
+          setSelectedFolderId(null);
+        }
 
-        // Automatically select a newly uploaded document.
+        setSelectedSources((previous) => {
+          // Select all documents on initial load.
+          if (previous.length === 0 && !newDocumentId) {
+            return documents.map((document) => document.document_id);
+          }
+
+          // Remove deleted documents from selection.
+          const validIds = new Set(
+            documents.map((document) => document.document_id)
+          );
+
+          const updated = previous.filter((id) => validIds.has(id));
+
+          // Automatically select a newly uploaded document.
+          if (
+            newDocumentId &&
+            validIds.has(newDocumentId) &&
+            !updated.includes(newDocumentId)
+          ) {
+            updated.push(newDocumentId);
+          }
+
+          return updated;
+        });
+
+        // If we expected a newly uploaded document but it isn't visible yet,
+        // retry after a short delay instead of returning an empty list.
         if (
           newDocumentId &&
-          validIds.has(newDocumentId) &&
-          !updated.includes(newDocumentId)
+          !documents.some((document) => document.document_id === newDocumentId) &&
+          attempt < maxAttempts - 1
         ) {
-          updated.push(newDocumentId);
+          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+          continue;
         }
 
-        return updated;
-      });
+        return true;
+      } catch (error) {
+        setDocumentsError(error.message);
+        setAvailableSources([]);
 
-      return true;
-    } catch (error) {
-      setDocumentsError(error.message);
-      setAvailableSources([]);
-
-      // Do not clear existing selection on a failed refresh.
-      return false;
-    } finally {
-      setDocumentsLoading(false);
+        // Do not clear existing selection on a failed refresh.
+        return false;
+      } finally {
+        setDocumentsLoading(false);
+      }
     }
+
+    return false;
   }
 
   async function handlePreviewDocument(document) {
@@ -470,6 +502,87 @@ function App() {
     }
   }
 
+  function handleLLMConfigChange(change) {
+    if (change.deleted) {
+      setLLMConfig((current) => {
+        const configs = current.configs.filter(
+          (config) => config.config_id !== change.config_id
+        );
+        return { configured: configs.length > 0, configs };
+      });
+      setSelectedModel((current) =>
+        current === `custom:${change.config_id}`
+          ? availableModels[0]?.name ||
+            (llmConfig.configs || []).find(
+              (config) => config.config_id !== change.config_id
+            )?.config_id
+              ? availableModels[0]?.name ||
+                `custom:${(llmConfig.configs || []).find(
+                  (config) => config.config_id !== change.config_id
+                ).config_id}`
+              : ""
+          : current
+      );
+      return;
+    }
+
+    setLLMConfig((current) => {
+      const configs = [
+        ...current.configs.filter(
+          (config) => config.config_id !== change.config_id
+        ),
+        change,
+      ];
+      return { configured: true, configs };
+    });
+    setSelectedModel(`custom:${change.config_id}`);
+  }
+
+  useEffect(() => {
+    if (!currentUser) {
+      setLLMConfig({ configured: false, configs: [] });
+      setLLMConfigLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setLLMConfigLoading(true);
+
+    async function loadLLMConfigs() {
+      try {
+        const data = await fetchLLMConfig();
+        if (!cancelled) {
+          const configs = Array.isArray(data.configs)
+            ? data.configs
+            : data.config_id
+              ? [data]
+              : [];
+          setLLMConfig({ configured: configs.length > 0, configs });
+          const configuredIds = new Set(
+            configs.map((config) => `custom:${config.config_id}`)
+          );
+          setSelectedModel((current) =>
+            current.startsWith("custom:") && !configuredIds.has(current)
+              ? availableModels[0]?.name || ""
+              : current
+          );
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setLLMConfig({ configured: false, configs: [] });
+          setApiError(error.message);
+        }
+      } finally {
+        if (!cancelled) setLLMConfigLoading(false);
+      }
+    }
+
+    loadLLMConfigs();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser]);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -543,6 +656,11 @@ function App() {
       setUserPage(null);
       setReplyingTo(null);
       setApiError("");
+      // Stop periodic document refresh on logout.
+      if (documentRefreshInterval.current !== null) {
+        window.clearInterval(documentRefreshInterval.current);
+        documentRefreshInterval.current = null;
+      }
     }
   }
 
@@ -557,6 +675,8 @@ function App() {
   // ------------------------------------------------
 
   async function fetchSessionMessages(sessionIdParam) {
+    if (!sessionIdParam) return;
+
     const requestId = ++sessionLoadRequest.current;
     setIsLoadingChat(true);
 
@@ -565,7 +685,7 @@ function App() {
       if (requestId !== sessionLoadRequest.current) return;
 
       setMessages(
-        data.messages.map((msg) => ({
+        (Array.isArray(data.messages) ? data.messages : []).map((msg) => ({
           id: msg.id,
           role: msg.role,
           content: msg.content,
@@ -758,7 +878,10 @@ function App() {
         const modelNames = data.models.map((model) => model.name);
 
         setSelectedModel((current) => {
-          if (modelNames.includes(current)) {
+          if (
+            modelNames.includes(current) ||
+            current.startsWith("custom:")
+          ) {
             return current;
           }
 
@@ -802,6 +925,33 @@ function App() {
 
     initialize();
   }, [currentUser]);
+
+  // ------------------------------------------------
+  // Periodic document list auto-refresh
+  // (so newly indexed documents appear without manual refresh)
+  // ------------------------------------------------
+
+  useEffect(() => {
+    if (!currentUser) return undefined;
+
+    const intervalMs = 15000; // refresh every 15 seconds
+
+    async function tick() {
+      // Skip if a refresh is already in progress to avoid overlapping requests.
+      if (!documentsLoading) {
+        await refreshDocuments();
+      }
+    }
+
+    documentRefreshInterval.current = window.setInterval(tick, intervalMs);
+
+    return () => {
+      if (documentRefreshInterval.current !== null) {
+        window.clearInterval(documentRefreshInterval.current);
+        documentRefreshInterval.current = null;
+      }
+    };
+  }, [currentUser, documentsLoading]);
 
   // ------------------------------------------------
   // Auto-select most recent session on page load
@@ -882,9 +1032,10 @@ function App() {
 
   async function uploadPendingFileToFolder(folderId, folderName) {
     if (!pendingFile || isUploading) return;
+    const fileName = pendingFile.name;
     setIsUploading(true);
     setUploadProgress(0);
-    setUploadingFileName(pendingFile.name);
+    setUploadingFileName(fileName);
     setUploadMessageState("");
     setApiError("");
 
@@ -915,7 +1066,7 @@ function App() {
             setUploadingFileName("");
 
             setUploadMessageState(
-              `${result.source || pendingFile.name} uploaded successfully to "${folderName}" (${
+              `${result.source || fileName} uploaded successfully to "${folderName}" (${
                 status.chunks
               } chunks indexed).${
                 documentsRefreshed && foldersRefreshed
@@ -1019,7 +1170,7 @@ function App() {
 
   async function handleSelectChat(chatId) {
     setUserPage(null);
-    if (chatId === activeChat) return;
+    if (!chatId || chatId === activeChat) return;
 
     chatViewVersion.current += 1;
     setActiveChat(chatId);
@@ -1185,6 +1336,42 @@ function App() {
           temperature: temperature,
           document_language: documentLanguage,
         },
+        // onStart — stream generation has begun.
+        () => {
+          if (chatViewVersion.current === requestViewVersion) {
+            setStreamStatus("Generating answer…");
+          }
+        },
+        // onSources — retrieved sources arrived before tokens stream in.
+        (sources, trace) => {
+          if (chatViewVersion.current !== requestViewVersion) return;
+          setStreamStatus("");
+          const safeSources = Array.isArray(sources) ? sources : [];
+          setMessages((previous) =>
+            previous.map((msg) =>
+              msg.id === assistantId
+                ? {
+                    ...msg,
+                    sources: safeSources.map((source) => ({
+                      name: source.source,
+                      description:
+                        source.page != null
+                          ? `Page ${source.page}`
+                          : "Retrieved document chunk",
+                      content: source.content,
+                    })),
+                    trace: trace || [],
+                  }
+                : msg
+            )
+          );
+        },
+        // onStatus — retrieval/generation progress updates.
+        (status) => {
+          if (chatViewVersion.current === requestViewVersion) {
+            setStreamStatus(status.message || status);
+          }
+        },
         // onToken — append each token to the streaming assistant message.
         (token) => {
           if (chatViewVersion.current !== requestViewVersion) return;
@@ -1227,7 +1414,10 @@ function App() {
                     ...msg,
                     id: complete.assistantMessageId || msg.id,
                     streaming: false,
-                    sources: (complete.sources || []).map((source) => ({
+                    sources: (Array.isArray(complete.sources)
+                      ? complete.sources
+                      : []
+                    ).map((source) => ({
                       name: source.source,
                       description:
                         source.page != null
@@ -1251,11 +1441,13 @@ function App() {
           ) {
             setActiveChat(complete.sessionId);
           }
+          setStreamStatus("");
         },
         // onError — handle streaming failure.
         (error) => {
           if (chatViewVersion.current !== requestViewVersion) return;
 
+          setStreamStatus("");
           setApiError(error.message);
 
           setMessages((previous) =>
@@ -1302,6 +1494,7 @@ function App() {
       );
     } finally {
       setIsSending(false);
+      setStreamStatus("");
     }
   }
 
@@ -1557,12 +1750,25 @@ function App() {
           {!userPage && (
             <div className="model-selector-wrapper">
               <div className="model-indicator">
-                <span className={`status-dot ${modelsError ? "offline" : ""}`} />
+                <span
+                  className={`status-dot ${
+                    selectedModel.startsWith("custom:")
+                      ? "custom"
+                      : modelsError
+                        ? "offline"
+                        : ""
+                  }`}
+                />
                 <select
                   className="model-select"
                   value={selectedModel}
                   onChange={(event) => setSelectedModel(event.target.value)}
-                  disabled={modelsLoading || availableModels.length === 0}
+                  disabled={
+                    (modelsLoading && llmConfigLoading) ||
+                    (!modelsLoading &&
+                      availableModels.length === 0 &&
+                      (llmConfig.configs || []).length === 0)
+                  }
                   aria-label="Select language model"
                 >
                   <option value="" disabled>
@@ -1573,14 +1779,32 @@ function App() {
                       {model.name}
                     </option>
                   ))}
+                  {(llmConfig.configs || []).map((config) => (
+                    <option
+                      key={config.config_id}
+                      value={`custom:${config.config_id}`}
+                    >
+                      {config.model_name} · {config.provider}
+                    </option>
+                  ))}
                 </select>
+                {selectedModel.startsWith("custom:") && (
+                  <button
+                    type="button"
+                    className="custom-llm-badge"
+                    title="Custom LLM active"
+                    aria-label="Custom LLM active"
+                  >
+                    Custom LLM
+                  </button>
+                )}
               </div>
               <span className="model-count">
                 {modelsLoading
                   ? "Discovering models..."
-                  : modelsError
+                  : modelsError && (llmConfig.configs || []).length === 0
                     ? "Ollama unavailable"
-                    : `${availableModels.length} models found`}
+                    : `${availableModels.length + (llmConfig.configs || []).length} models available`}
               </span>
             </div>
           )}
@@ -1656,6 +1880,7 @@ function App() {
                 className="icon-button settings-toggle"
                 onClick={() => {
                   setMetricsOpen(false);
+                  setLlmConfigOpen(false);
                   setSettingsOpen((value) => !value);
                 }}
                 title="RAG configuration"
@@ -1713,6 +1938,7 @@ function App() {
                 className="icon-button metrics-toggle"
                 onClick={() => {
                   setSettingsOpen(false);
+                  setLlmConfigOpen(false);
                   setMetricsOpen((value) => !value);
                 }}
                 title="Evaluation metrics"
@@ -1721,10 +1947,24 @@ function App() {
                 <Database size={19} />
               </button>
               <button
+                className="icon-button llm-model-toggle"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  setMetricsOpen(false);
+                  setLlmConfigOpen((value) => !value);
+                }}
+                title="Add your own model"
+                aria-label="Toggle own model configuration"
+                aria-expanded={llmConfigOpen}
+              >
+                <Bot size={19} />
+              </button>
+              <button
                 className="icon-button upload-toggle"
                 onClick={() => {
                   setSettingsOpen(false);
                   setMetricsOpen(false);
+                  setLlmConfigOpen(false);
                   fileInputRef.current?.click();
                 }}
                 title="Upload document"
@@ -1824,6 +2064,10 @@ function App() {
             })}
           </div>
 
+          {/* Stream status kept in state for reference; hidden from UI.
+             The assistant message itself shows a subtle "is thinking"
+             indicator via Message.jsx while streaming. */}
+
           {/* Composer */}
           <div className="composer-area">
             <input
@@ -1920,12 +2164,13 @@ function App() {
         )}
 
         {/* Full-screen Overlay Panels */}
-        {(settingsOpen || metricsOpen) && (
+        {(settingsOpen || metricsOpen || llmConfigOpen) && (
           <div
             className="panel-backdrop"
             onClick={() => {
               setSettingsOpen(false);
               setMetricsOpen(false);
+              setLlmConfigOpen(false);
             }}
           />
         )}
@@ -1991,6 +2236,30 @@ function App() {
                 metricsLoading={metricsLoading}
                 metricsError={metricsError}
                 fetchMetrics={fetchMetricsData}
+              />
+            </div>
+          </div>
+        )}
+
+        {llmConfigOpen && (
+          <div className="panel-fullscreen llm-config-panel-wrapper">
+            <button
+              type="button"
+              className="panel-close"
+              onClick={() => setLlmConfigOpen(false)}
+              aria-label="Close own model configuration"
+            >
+              <X size={20} />
+            </button>
+            <div className="panel-header">
+              <Bot size={20} />
+              <span>Add Your Own Model</span>
+            </div>
+            <div className="panel-content">
+              <LLMConfigPanel
+                configs={llmConfig.configs}
+                loading={llmConfigLoading}
+                onConfigChange={handleLLMConfigChange}
               />
             </div>
           </div>

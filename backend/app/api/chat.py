@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 from datetime import datetime
 from uuid import uuid4
 
@@ -37,10 +38,21 @@ from src.ragas_judge import (
 router = APIRouter(prefix="/api", tags=["Chat"])
 
 chat_history = {}  # Kept for backward compatibility during transition
+logger = logging.getLogger(__name__)
+CUSTOM_MODEL_PREFIX = "custom:"
 
 
 def _sse_data_event(data: str) -> str:
     return f"data: {json.dumps(data)}\n\n"
+
+
+def _sse_event_event(event_type: str, data: dict | str) -> str:
+    payload = data if isinstance(data, str) else json.dumps(data)
+    return f"event: {event_type}\ndata: {payload}\n\n"
+
+
+def _sse_error_event(message: str) -> str:
+    return f"event: error\ndata: {json.dumps({'message': message})}\n\n"
 
 
 def _get_memory(request: Request) -> ChatMemory:
@@ -51,6 +63,26 @@ def _get_memory(request: Request) -> ChatMemory:
             detail="Chat memory store is not initialized."
         )
     return memory
+
+
+def _selected_llm_config(memory, request: ChatRequest, owner_user_id: str, secret_key: str):
+    if request.model and request.model.startswith(CUSTOM_MODEL_PREFIX):
+        config_id = request.model[len(CUSTOM_MODEL_PREFIX):]
+        config = memory.get_llm_profile(
+            owner_user_id,
+            config_id,
+            secret_key=secret_key,
+        )
+        if config is None:
+            raise HTTPException(
+                status_code=400,
+                detail="The selected custom model is no longer configured.",
+            )
+        return config
+
+    if request.model is None:
+        return memory.get_llm_config(owner_user_id, secret_key=secret_key)
+    return None
 
 
 async def _validate_reply_target(memory, request: ChatRequest, owner_user_id: str):
@@ -216,8 +248,25 @@ async def _sse_event_stream(
     final_sources = []
     final_trace = []
     final_latency = None
+    sources_emitted = False
 
     try:
+        user_llm_config = _selected_llm_config(
+            memory,
+            request,
+            owner_user_id,
+            app_request.app.state.secret_key,
+        )
+
+        # Notify the UI that generation has started.
+        yield _sse_event_event(
+            "started",
+            {
+                "session_id": session_id,
+                "user_message_id": user_message_id,
+                "message": request.message,
+            },
+        )
 
         async for token, sources, trace, latency_info in rag_service.ask_stream(
             question=request.message,
@@ -226,12 +275,33 @@ async def _sse_event_stream(
             search_mode=request.search_mode,
             agent_mode=request.agent_mode,
             document_language=request.document_language,
-            app=app_request
+            app=app_request.app,
+            user_llm_config=user_llm_config,
         ):
 
             if latency_info is not None:
                 final_latency = latency_info
-                continue
+                # A usage-metadata chunk can still carry a final content token
+                # (e.g. the last chunk from a streaming LLM provider). Only
+                # skip the chunk when there is no token to deliver; otherwise
+                # the final token would be silently dropped from the streamed
+                # answer and from the persisted chat history.
+                if not token:
+                    continue
+
+            # Emit sources once when the first token arrives so the UI can
+            # show retrieved documents before the answer streams in.
+            if sources and not sources_emitted:
+                final_sources = sources
+                final_trace = trace
+                sources_emitted = True
+                yield _sse_event_event(
+                    "sources",
+                    {
+                        "sources": sources,
+                        "trace": trace,
+                    },
+                )
 
             full_answer += token
             final_sources = sources
@@ -240,9 +310,9 @@ async def _sse_event_stream(
             yield _sse_data_event(token)
 
     except Exception as error:
-        error_message = f"[ERROR] {error}"
-        full_answer = error_message
-        yield _sse_data_event(error_message)
+        logger.exception("Chat stream generation failed")
+        yield _sse_error_event(str(error))
+        return
 
     assistant_message_id = request.replace_assistant_message_id
     if assistant_message_id is None:
@@ -321,8 +391,6 @@ async def _sse_event_stream(
         "evaluation": None,
         **history_limit,
     }
-
-    yield f"event: complete\ndata: {json.dumps(final_event)}\n\n"
 
     # Run evaluation in background (non-blocking for UI)
     async def _bg_evaluate():
@@ -469,6 +537,7 @@ async def _sse_event_stream(
             print(f"[DEBUG] Background evaluation error: {eval_error}")
 
     asyncio.create_task(_bg_evaluate())
+    yield f"event: complete\ndata: {json.dumps(final_event)}\n\n"
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -529,13 +598,22 @@ async def chat(request: ChatRequest, app_request: Request):
     )
 
     try:
+        # Get user's custom LLM config if available
+        user_llm_config = _selected_llm_config(
+            memory,
+            request,
+            owner_user_id,
+            app_request.app.state.secret_key,
+        )
+
         answer, sources, latency_info = rag_service.ask(
             question=request.message,
             source=request.source,
             source_ids=source_ids,
             search_mode=request.search_mode,
             agent_mode=request.agent_mode,
-            document_language=request.document_language
+            document_language=request.document_language,
+            user_llm_config=user_llm_config,
         )
     except Exception as error:
         raise HTTPException(
@@ -783,6 +861,10 @@ async def chat_stream(request: ChatRequest, app_request: Request):
             source_ids,
         ),
         media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 

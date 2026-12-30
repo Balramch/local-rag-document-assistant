@@ -41,6 +41,7 @@ def _client(memory: ChatMemory) -> TestClient:
     app.state.chat_memory = memory
     app.state.ingestion = _StubIngestion()
     app.state.rag_service = _StubRAGService()
+    app.state.secret_key = "test-secret-key"
     app.middleware("http")(authenticate_api_requests)
     app.include_router(auth_router)
     app.include_router(users_router)

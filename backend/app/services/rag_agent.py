@@ -19,7 +19,7 @@ from typing import TypedDict, Optional, List, Annotated
 from langgraph.graph import StateGraph, END
 
 from src.ingestion import DocumentIngestion
-from src.rag import RAGApplication
+from src.rag import RAGApplication, strip_thinking_tags
 
 
 # ---------------------------------------------------------------------------
@@ -33,6 +33,8 @@ class RAGState(TypedDict, total=False):
     source_ids: Optional[List[str]]
     search_mode: str
     agent_mode: bool
+
+    user_llm_config: Optional[dict]
 
     # Retrieval results
     retrieved_documents: List
@@ -267,7 +269,7 @@ Answer with ONLY "YES" or "NO".
 
         response = rag_application.llm.invoke(grade_prompt)
 
-        result = response.content.strip().upper()
+        result = strip_thinking_tags(response.content).strip().upper()
 
         sufficient = result.startswith("YES")
 
@@ -379,6 +381,10 @@ Rules:
    retrieved documents.
 5. Provide clear and technically accurate answers.
 6. Keep the answer focused on the question.
+7. CRITICAL: Do not output any reasoning, thinking,
+   or analysis process. Do not use phrases like "Okay,",
+   "Let me", "I need to", "First,", or "So,". Output only
+   the final answer directly.
 
 Context:
 
@@ -391,9 +397,14 @@ Question:
 Answer:
 """
 
-        response = rag_application.llm.invoke(prompt)
-
-        answer = response.content
+        user_llm_config = state.get("user_llm_config")
+        if user_llm_config and user_llm_config.get("_api_key"):
+            answer = strip_thinking_tags(
+                rag_application._call_external_llm(prompt, user_llm_config)
+            )
+        else:
+            response = rag_application.llm.invoke(prompt)
+            answer = strip_thinking_tags(response.content)
 
         sources = []
 
@@ -515,7 +526,8 @@ def run_agent(
     source_ids: Optional[List[str]] = None,
     search_mode: str = "mmr",
     agent_mode: bool = False,
-    document_language: Optional[str] = None
+    document_language: Optional[str] = None,
+    user_llm_config: Optional[dict] = None,
 ) -> tuple:
 
     """
@@ -536,12 +548,13 @@ def run_agent(
     if not agent_mode:
 
         # Standard pipeline (existing behavior)
-        answer, documents = rag_application.ask(
+        answer, documents, _latency_info = rag_application.ask(
             question=question,
             source=source,
             source_ids=source_ids,
             search_mode=search_mode,
-            document_language=document_language
+            document_language=document_language,
+            user_llm_config=user_llm_config,
         )
 
         sources = []
@@ -568,6 +581,7 @@ def run_agent(
         "source_ids": source_ids,
         "search_mode": search_mode,
         "agent_mode": True,
+        "user_llm_config": user_llm_config,
         "retrieved_documents": [],
         "reranked_documents": [],
         "final_documents": [],

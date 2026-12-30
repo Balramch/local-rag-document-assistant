@@ -1,0 +1,19 @@
+# ============================================================================
+# Local RAG Assistant — Backup Timer (AWS EC2)
+#
+# Runs daily at 02:00 UTC.
+#
+# Installs to: /etc/systemd/system/local-rag-backup.timer
+# ============================================================================
+
+[Unit]
+Description=Daily Local RAG Assistant Backup
+Requires=local-rag.service
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 UTC
+Persistent=true
+Unit=local-rag-backup.service
+
+[Install]
+WantedBy=timers.target

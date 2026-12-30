@@ -1,6 +1,7 @@
+
 """LLM-as-judge evaluation for independent relevance judgments.
 
-Uses Ollama (qwen3:8b) to judge whether retrieved chunks are relevant to
+Uses vLLM (Qwen3-8B) to judge whether retrieved chunks are relevant to
 a question, independent of the retrieval system that returned them.
 
 This provides ground truth that doesn't change when retrieval changes,
@@ -14,14 +15,15 @@ import os
 import hashlib
 import json
 import urllib.request
+from urllib.error import HTTPError, URLError
 
-OLLAMA_BASE_URL = os.getenv(
-    "OLLAMA_BASE_URL",
-    "http://127.0.0.1:11434"
+VLLM_BASE_URL = os.getenv(
+    "VLLM_BASE_URL",
+    "http://127.0.0.1:8000"
 )
 JUDGE_MODEL = os.getenv(
     "JUDGE_MODEL",
-    "llama3.1:8b"
+    "Qwen/Qwen3-8B"
 )
 
 
@@ -46,62 +48,47 @@ def compute_cache_key(
 class RagasJudge:
     """LLM-as-judge for independent chunk relevance evaluation."""
 
-    def __init__(self, base_url: str = OLLAMA_BASE_URL, model: str = JUDGE_MODEL) -> None:
-        self._base_url = base_url
+    def __init__(self, base_url: str = VLLM_BASE_URL, model: str = JUDGE_MODEL) -> None:
+        self._base_url = base_url.rstrip("/")
         self._model = model
         # In-memory cache: cache_key -> dict of scores
         self._cache: dict[str, dict] = {}
 
-    def _call_ollama(self, prompt: str) -> str:
-        """Call Ollama generate API and return response text."""
+    def _call_vllm(self, prompt: str) -> str:
+        """Call vLLM chat completions API and return response text."""
         data = json.dumps(
             {
                 "model": self._model,
-                "prompt": prompt,
-                "stream": False,
+                "messages": [
+                    {"role": "user", "content": prompt}
+                ],
                 "temperature": 0,
+                "stream": False,
             }
         ).encode("utf-8")
         req = urllib.request.Request(
-            f"{self._base_url}/api/generate",
+            f"{self._base_url}/v1/chat/completions",
             data=data,
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            result = json.loads(resp.read().decode())
-        return result.get("response", "")
-
-    def _parse_score(self, text: str) -> float:
-        """Parse a numeric score (0-1) from text."""
         try:
-            text = text.strip()
-            import re
-            match = re.search(r"(\d+\.?\d*)", text)
-            if match:
-                val = float(match.group(1))
-                return max(0.0, min(1.0, val))
-        except Exception:
-            pass
-        return 0.0
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                result = json.loads(resp.read().decode())
+        except HTTPError as error:
+            body = error.read().decode() if error.fp else ""
+            raise RuntimeError(
+                f"vLLM returned HTTP {error.code}: {body}"
+            ) from error
+        except (URLError, OSError) as error:
+            raise RuntimeError(
+                f"Cannot connect to vLLM at {self._base_url}: {error}"
+            ) from error
 
-    def _get_from_cache(self, cache_key: str) -> dict | None:
-        """Check in-memory cache for cached evaluation."""
-        return self._cache.get(cache_key)
-
-    def _save_to_cache(self, cache_key: str, scores: dict) -> None:
-        """Save evaluation results to in-memory cache."""
-        self._cache[cache_key] = scores
-
-    def clear_cache(self) -> int:
-        """Clear in-memory cache. Returns number of entries cleared."""
-        count = len(self._cache)
-        self._cache.clear()
-        return count
-
-    def get_cache_size(self) -> int:
-        """Return number of cached entries."""
-        return len(self._cache)
+        choices = result.get("choices", [])
+        if not choices:
+            return ""
+        return choices[0].get("message", {}).get("content", "")
 
     def judge_chunk_relevance(
         self,
@@ -136,7 +123,7 @@ class RagasJudge:
             "  0.5 = partially relevant, contains some related information\n"
             "  0.0 = not relevant, does not help answer the question\n"
         )
-        text = self._call_ollama(prompt)
+        text = self._call_vllm(prompt)
         return self._parse_score(text)
 
     def judge_context_precision(
@@ -198,7 +185,7 @@ class RagasJudge:
             "  0.5 = some expected answer information is covered\n"
             "  0.0 = no expected answer information is covered\n"
         )
-        text = self._call_ollama(prompt)
+        text = self._call_vllm(prompt)
         return self._parse_score(text)
 
     def evaluate_all(

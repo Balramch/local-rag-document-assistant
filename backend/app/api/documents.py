@@ -14,6 +14,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
+from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.api.chat import _get_memory
@@ -44,6 +45,11 @@ MAX_PREVIEW_CHARACTERS = 100_000
 _upload_status_store: dict[str, dict] = {}
 _upload_status_lock = Lock()
 
+# In-memory cache for document preview results to avoid re-extracting
+# (and re-parsing PDFs etc.) on every preview open.
+_preview_cache: dict[str, dict] = {}
+_preview_cache_lock = Lock()
+
 
 def _set_upload_status(upload_id: str, **fields) -> None:
     with _upload_status_lock:
@@ -55,7 +61,8 @@ def _set_upload_status(upload_id: str, **fields) -> None:
 
 def _get_upload_status(upload_id: str) -> dict | None:
     with _upload_status_lock:
-        return dict(_upload_status_store.get(upload_id, {}))
+        entry = _upload_status_store.get(upload_id)
+        return dict(entry) if entry is not None else None
 
 
 def _legacy_document_pages(ingestion, source: str) -> list[dict]:
@@ -181,6 +188,13 @@ async def preview_document(document_id: str, request: Request):
             status_code=503,
             detail="Document ingestion service not initialized. Please wait and try again.",
         )
+
+    # Return cached preview if available (avoids re-parsing PDFs etc.).
+    with _preview_cache_lock:
+        cached = _preview_cache.get(document_id)
+    if cached is not None:
+        return cached
+
     documents = await _list_owned_documents(request)
     document = next(
         (
@@ -210,7 +224,7 @@ async def preview_document(document_id: str, request: Request):
         if Path(document_id).name != document_id or document_id in {".", ".."}:
             raise HTTPException(
                 status_code=404,
-                detail="The original document file is unavailable.",
+                detail="Invalid document identifier.",
             )
 
         upload_root = UPLOAD_DIR.resolve()
@@ -258,13 +272,93 @@ async def preview_document(document_id: str, request: Request):
         )
 
     preview_pages, truncated = _limit_preview_pages(pages)
-    return {
+    result = {
         "document_id": document_id,
         "source": source,
         "file_type": document.get("file_type"),
         "pages": preview_pages,
         "truncated": truncated,
     }
+
+    # Cache the preview result for subsequent opens.
+    with _preview_cache_lock:
+        _preview_cache[document_id] = result
+
+    return result
+
+
+@router.get("/documents/{document_id}/file")
+async def serve_document_file(document_id: str, request: Request):
+    """Serve the original uploaded document file (e.g. PDF bytes) for inline viewing.
+
+    Only the document owner can access the file.
+    """
+    ingestion = getattr(request.app.state, "ingestion", None)
+    if ingestion is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Document ingestion service not initialized. Please wait and try again.",
+        )
+
+    documents = await _list_owned_documents(request)
+    document = next(
+        (item for item in documents if item.get("document_id") == document_id),
+        None,
+    )
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    source = str(document.get("source") or "")
+    if not source:
+        raise HTTPException(
+            status_code=404,
+            detail="The original document file is unavailable.",
+        )
+
+    if document_id.startswith("legacy:"):
+        raise HTTPException(
+            status_code=404,
+            detail="File download is not available for legacy documents.",
+        )
+
+    if Path(document_id).name != document_id or document_id in {".", ".."}:
+        raise HTTPException(
+            status_code=404,
+            detail="Invalid document identifier.",
+        )
+
+    upload_root = UPLOAD_DIR.resolve()
+    document_directory = (upload_root / document_id).resolve()
+    filename = Path(source).name
+    file_path = (document_directory / filename).resolve()
+
+    if (
+        document_directory.parent != upload_root
+        or file_path.parent != document_directory
+        or not file_path.is_file()
+    ):
+        raise HTTPException(
+            status_code=404,
+            detail="The original document file is unavailable.",
+        )
+
+    extension = Path(filename).suffix.lower()
+    media_type = {
+        ".pdf": "application/pdf",
+        ".txt": "text/plain",
+        ".md": "text/markdown",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }.get(extension, "application/octet-stream")
+
+    return FileResponse(
+        path=str(file_path),
+        media_type=media_type,
+        filename=filename,
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/documents/upload")
@@ -546,6 +640,10 @@ async def delete_document(
             document_id,
             owner_user_id,
         )
+        # Invalidate preview cache for the deleted document.
+        with _preview_cache_lock:
+            _preview_cache.pop(document_id, None)
+
         if document_id.startswith("legacy:"):
             return {
                 "message": "Legacy document chunks deleted.",

@@ -1,0 +1,70 @@
+
+# ============================================================================
+# Local RAG Document Assistant — Frontend (PRODUCTION)
+# Multi-stage: React build + Nginx runtime with security headers
+# ============================================================================
+
+# ============================================================================
+# Stage 1: Build React application
+# ============================================================================
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+
+# Build-time API configuration
+# Set at runtime via Nginx subfilter or use relative proxy through Nginx.
+ENV VITE_API_BASE_URL="/api"
+
+# Copy dependency manifests first for Docker layer caching
+COPY frontend/package.json frontend/package-lock.json ./
+
+# Install exact dependencies (production only)
+RUN npm ci --omit=dev --ignore-scripts
+
+# Copy frontend source
+COPY frontend/ ./
+
+# Build production assets
+RUN npm run build
+
+
+# ============================================================================
+# Stage 2: Nginx runtime (production)
+# ============================================================================
+FROM nginx:alpine AS runtime
+
+# Create a non-root user for Nginx worker processes
+RUN addgroup -S nginx && adduser -S nginx -G nginx
+
+# Remove default Nginx configuration
+RUN rm -f /etc/nginx/conf.d/default.conf
+RUN rm -rf /usr/share/nginx/html/*
+
+# Copy React production build
+COPY --from=builder /app/dist /usr/share/nginx/html
+
+# Copy custom production reverse-proxy configuration
+COPY nginx/prod.conf /etc/nginx/conf.d/default.conf
+
+# Set ownership of nginx directories
+RUN chown -R nginx:nginx /usr/share/nginx/html /var/cache/nginx /var/log/nginx \
+    /etc/nginx/conf.d && \
+    chmod -R 755 /usr/share/nginx/html
+
+# Switch to non-root user for master process too (nginx:alpine runs master as root
+# but workers as nginx; we keep master as root for port 80 binding, workers drop privileges)
+USER nginx
+
+# Nginx port
+EXPOSE 80
+
+# Health check: verify Nginx serves the frontend
+HEALTHCHECK \
+    --interval=30s \
+    --timeout=5s \
+    --start-period=10s \
+    --retries=3 \
+    CMD wget --quiet --tries=1 --spider http://127.0.0.1:80/ || exit 1
+
+# Start Nginx in foreground
+CMD ["nginx", "-g", "daemon off;"]

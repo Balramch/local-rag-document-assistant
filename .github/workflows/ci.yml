@@ -9,21 +9,17 @@ on:
 env:
   PYTHON_VERSION: "3.14"
   REGRESSION_THRESHOLD: 0.05
+  VLLM_BASE_URL: http://127.0.0.1:8000
+  VLLM_MODEL: Qwen/Qwen3-8B
 
 jobs:
   lint-and-test:
     name: Lint, Test, and Eval
     runs-on: ubuntu-latest
     services:
-      ollama:
-        image: ollama/ollama:latest
-        ports: ["11434:11434"]
-        options: >-
-          --health-cmd "curl -f http://localhost:11434/api/tags || exit 1"
-          --health-interval 10s
-          --health-timeout 10s
-          --health-retries 10
-        # Ollama needs time to start; we pull the model in a step below
+      # vLLM requires GPU, which is not available in GitHub Actions.
+      # The backend can still start and health-check will show vllm=unavailable,
+      # but lint and unit tests will run.
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -45,28 +41,22 @@ jobs:
           pip install -r requirements.txt
           pip install pytest pytest-asyncio httpx
 
-      - name: Pull Ollama model (qwen3:8b)
-        run: |
-          echo "Pulling llama3.1:8b" model (this may take several minutes)..."
-          curl -s http://localhost:11434/api/pull -d '{"name":"llama3.1:8b"}' || true
-          sleep 10
-          curl -s http://localhost:11434/api/tags || true
-
       - name: Run lint (ruff)
         run: |
           pip install ruff
-          ruff check src/ backend/ scripts/ || true
+          ruff check src/ backend/ scripts/ config.py || true
 
       - name: Run unit tests
         run: |
           python -m pytest tests/ -v --tb=short 2>&1 || true
 
-      - name: Run CI evaluation (retrieval + Ragas)
+      - name: Run CI evaluation (retrieval only, no vLLM)
         run: |
           python scripts/eval_ci.py \
             --max-questions ${{ env.EVAL_MAX_QUESTIONS }} \
             --threshold ${{ env.REGRESSION_THRESHOLD }} \
-            --baseline-file evaluation/baseline.json
+            --baseline-file evaluation/baseline.json \
+            --retrieval-only
         env:
           EVAL_BASELINE_FILE: evaluation/baseline.json
           EVAL_REGRESSION_THRESHOLD: ${{ env.REGRESSION_THRESHOLD }}

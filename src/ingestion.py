@@ -545,6 +545,14 @@ class DocumentIngestion:
                 ids=old_ids
             )
 
+        # Persist to disk so the newly indexed documents are immediately
+        # visible to list_documents() / vector_store.get() without waiting
+        # for a subsequent client refresh.
+        try:
+            self.vector_store.persist()
+        except Exception:
+            pass
+
         return {
             "document_id": document_id,
             "source": file_path.name,

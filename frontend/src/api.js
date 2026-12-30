@@ -188,7 +188,7 @@ export async function deleteSession(sessionId) {
 /* Chat                                                               */
 /* ------------------------------------------------------------------ */
 
-export async function chatStream(requestBody, onToken, onComplete) {
+export async function chatStream(requestBody, onStart, onSources, onStatus, onToken, onComplete, onError) {
   const response = await fetch(`${API_BASE_URL}/api/chat/stream`, {
     method: "POST",
     headers: {
@@ -212,93 +212,177 @@ export async function chatStream(requestBody, onToken, onComplete) {
     );
   }
 
+  if (!response.body) {
+    throw new ApiError("Chat stream returned an empty response.", response.status, {});
+  }
+
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  let finalSessionId = null;
-  let finalUserMessageId = null;
-  let finalAssistantMessageId = null;
-  let finalSources = [];
-  let finalTrace = [];
-  let finalLatency = null;
-  let finalEvaluation = null;
-  let finalHistoryLimitReached = false;
+  let completeEvent = null;
+  let streamFailed = false;
+
+  function reportStreamError(error) {
+    if (onError) {
+      onError(error);
+      return;
+    }
+    throw error;
+  }
+
+  function processEvent(event) {
+    if (!event.trim()) return false;
+
+    let eventType = "message";
+    const dataLines = [];
+    for (const line of event.split(/\r?\n/)) {
+      if (line.startsWith("event:")) {
+        eventType = line.slice(6).trimStart();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).replace(/^ /, ""));
+      }
+    }
+
+    const eventData = dataLines.join("\n");
+    if (eventType === "complete") {
+      try {
+        completeEvent = JSON.parse(eventData);
+        if (
+          !completeEvent ||
+          typeof completeEvent !== "object" ||
+          !completeEvent.session_id
+        ) {
+          throw new Error("The chat stream completed without a session ID.");
+        }
+      } catch (error) {
+        reportStreamError(
+          new ApiError(error.message, response.status, { eventData })
+        );
+        streamFailed = true;
+      }
+      return true;
+    }
+
+    if (eventType === "error") {
+      let errorData = {};
+      try {
+        errorData = JSON.parse(eventData);
+      } catch {
+        errorData = { message: eventData };
+      }
+      if (!errorData || typeof errorData !== "object") {
+        errorData = { message: String(errorData || eventData) };
+      }
+      const message =
+        errorData.message || errorData.detail || "Chat stream failed.";
+      reportStreamError(new ApiError(message, response.status, errorData));
+      streamFailed = true;
+      return true;
+    }
+
+    if (eventType === "started") {
+      let data = {};
+      try {
+        data = JSON.parse(eventData);
+      } catch {
+        data = { message: eventData };
+      }
+      if (onStart) {
+        onStart(data);
+      }
+      return false;
+    }
+
+    if (eventType === "sources") {
+      let data = {};
+      try {
+        data = JSON.parse(eventData);
+      } catch {
+        data = {};
+      }
+      if (onSources) {
+        onSources(
+          Array.isArray(data.sources) ? data.sources : [],
+          Array.isArray(data.trace) ? data.trace : []
+        );
+      }
+      return false;
+    }
+
+    if (eventType === "status") {
+      let data = {};
+      try {
+        data = JSON.parse(eventData);
+      } catch {
+        data = { message: eventData };
+      }
+      if (onStatus) {
+        onStatus(data);
+      }
+      return false;
+    }
+
+    if (eventData && eventData !== "[DONE]") {
+      let token = eventData;
+      try {
+        const decoded = JSON.parse(eventData);
+        if (typeof decoded === "string") token = decoded;
+      } catch {
+        // Non-JSON data is accepted for compatibility with plain-text SSE.
+      }
+      onToken(token);
+    }
+    return false;
+  }
+
+  function consumeEvents(final = false) {
+    const boundary = /\r?\n\r?\n/;
+    let match;
+    while ((match = boundary.exec(buffer)) !== null) {
+      const event = buffer.slice(0, match.index);
+      buffer = buffer.slice(match.index + match[0].length);
+      if (processEvent(event)) return true;
+    }
+
+    if (final && buffer.trim()) {
+      const lastEvent = buffer;
+      buffer = "";
+      return processEvent(lastEvent);
+    }
+    return false;
+  }
 
   while (true) {
     const { done, value } = await reader.read();
 
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-
-    const events = buffer.split("\n\n");
-    buffer = events.pop() || "";
-
-    for (const event of events) {
-      if (!event.trim()) continue;
-
-      const lines = event.split("\n");
-      let eventType = "message";
-      let eventData = "";
-
-      for (const line of lines) {
-        if (line.startsWith("event: ")) {
-          eventType = line.slice(7);
-        } else if (line.startsWith("data: ")) {
-          eventData = line.slice(6);
-        }
-      }
-
-      if (eventType === "complete") {
-        try {
-          const complete = JSON.parse(eventData);
-          finalSessionId = complete.session_id;
-          finalUserMessageId = complete.user_message_id;
-          finalAssistantMessageId = complete.assistant_message_id;
-          finalSources = complete.sources || [];
-          finalTrace = complete.trace || [];
-          finalLatency = complete.latency || null;
-          finalEvaluation = complete.evaluation || null;
-          finalHistoryLimitReached = Boolean(complete.history_limit_reached);
-        } catch {
-          // Ignore malformed complete event.
-        }
-        break;
-      }
-
-      if (eventData && eventData !== "[DONE]") {
-        let token = eventData;
-        if (eventData.startsWith('"') && eventData.endsWith('"')) {
-          try {
-            const decoded = JSON.parse(eventData);
-            if (typeof decoded === "string") {
-              token = decoded;
-            }
-          } catch (error) {
-            if (!(error instanceof SyntaxError)) {
-              throw error;
-            }
-          }
-        }
-        onToken(token);
-      }
-    }
-
-    if (finalSessionId && finalSources.length > 0) {
+    if (done) {
+      buffer += decoder.decode();
+      consumeEvents(true);
       break;
     }
+
+    buffer += decoder.decode(value, { stream: true });
+    if (consumeEvents()) break;
+  }
+
+  if (streamFailed) return;
+  if (!completeEvent) {
+    reportStreamError(
+      new ApiError("Chat stream ended before completion.", response.status, {})
+    );
+    return;
   }
 
   if (onComplete) {
     onComplete({
-      sessionId: finalSessionId,
-      userMessageId: finalUserMessageId,
-      assistantMessageId: finalAssistantMessageId,
-      sources: finalSources,
-      trace: finalTrace,
-      latency: finalLatency,
-      evaluation: finalEvaluation,
-      historyLimitReached: finalHistoryLimitReached,
+      sessionId: completeEvent.session_id,
+      userMessageId: completeEvent.user_message_id,
+      assistantMessageId: completeEvent.assistant_message_id,
+      sources: completeEvent.sources || [],
+      trace: completeEvent.trace || [],
+      latency: completeEvent.latency || null,
+      evaluation: completeEvent.evaluation || null,
+      historyLimitReached: Boolean(completeEvent.history_limit_reached),
     });
   }
 }
@@ -415,6 +499,28 @@ export async function updateCurrentUser(payload) {
     method: "PATCH",
     body: JSON.stringify(payload),
   });
+}
+
+export async function fetchLLMConfig() {
+  return request("/api/llm-config");
+}
+
+export async function saveLLMConfig(payload) {
+  const data = await request("/api/llm-config", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  return data;
+}
+
+export async function deleteLLMConfig(configId) {
+  const path = configId
+    ? `/api/llm-config/${encodeURIComponent(configId)}`
+    : "/api/llm-config";
+  const data = await request(path, {
+    method: "DELETE",
+  });
+  return data;
 }
 
 export async function logout() {

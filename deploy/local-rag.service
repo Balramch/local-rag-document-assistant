@@ -1,0 +1,45 @@
+# ============================================================================
+# Local RAG Assistant — Systemd Service (AWS EC2)
+#
+# Installs to: /etc/systemd/system/local-rag.service
+#
+# Usage:
+#   sudo cp local-rag.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable local-rag
+#   sudo systemctl start local-rag
+# ============================================================================
+
+[Unit]
+Description=Local RAG Document Assistant
+Documentation=https://github.com/your-org/local-rag-assistant
+Requires=docker.service docker-compose.service
+After=docker.service docker-compose.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/local-rag
+
+# Load environment variables from .env
+EnvironmentFile=/opt/local-rag/.env
+
+# Start the stack
+ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml up -d
+
+# Stop the stack
+ExecStop=/usr/bin/docker compose -f docker-compose.prod.yml down
+
+# Restart policy
+Restart=on-failure
+RestartSec=10
+
+# Startup timeout — models can take several minutes to download
+TimeoutStartSec=0
+
+# Cleanup old containers on start
+ExecStartPre=/usr/bin/docker compose -f docker-compose.prod.yml rm -f
+
+[Install]
+WantedBy=multi-user.target

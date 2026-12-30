@@ -1,0 +1,133 @@
+name: Deploy to AWS EC2
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  COMPOSE_FILE: docker-compose.prod.yml
+  REGISTRY: ${{ secrets.REGISTRY }}  # e.g. 123456789012.dkr.ecr.us-east-1.amazonaws.com
+  APP_NAME: local-rag-assistant
+
+jobs:
+  deploy:
+    name: Deploy to EC2
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Amazon ECR
+        if: ${{ secrets.AWS_ACCESS_KEY_ID && secrets.AWS_SECRET_ACCESS_KEY }}
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push backend image
+        if: ${{ secrets.AWS_ACCESS_KEY_ID && secrets.AWS_SECRET_ACCESS_KEY }}
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: Dockerfile.backend
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.APP_NAME }}-backend:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ env.APP_NAME }}-backend:latest
+
+      - name: Build and push frontend image
+        if: ${{ secrets.AWS_ACCESS_KEY_ID && secrets.AWS_SECRET_ACCESS_KEY }}
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: Dockerfile.frontend
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.APP_NAME }}-frontend:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ env.APP_NAME }}-frontend:latest
+
+      - name: Deploy to EC2 via SSH
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          COMPOSE_FILE: docker-compose.prod.yml
+        run: |
+          set -e
+
+          # Write SSH key
+          echo "${EC2_SSH_KEY}" > /tmp/ec2_key
+          chmod 600 /tmp/ec2_key
+
+          # Create .env on EC2 from secrets
+          ssh -o StrictHostKeyChecking=no -i /tmp/ec2_key "${EC2_USER}@${EC2_HOST}" << 'EOF'
+            set -e
+            cd /opt/local-rag || exit 1
+
+            # Write .env file
+            cat > .env << 'ENVEOF'
+ENVIRONMENT=production
+LOG_LEVEL=info
+HOST=0.0.0.0
+PORT=8001
+VLLM_BASE_URL=http://127.0.0.1:8000
+VLLM_MODEL=${VLLM_MODEL:-Qwen/Qwen3-8B}
+VLLM_API_KEY=dummy
+CHROMA_DIR=/data/chroma_db
+DATA_DIR=/data
+UPLOAD_DIR=/data/uploads
+CHAT_HISTORY_DB_PATH=/data/chat_memory/chat_history.db
+EMBEDDING_MODEL=${EMBEDDING_MODEL:-BAAI/bge-m3}
+EMBEDDING_NORMALIZE=true
+RERANKER_MODEL=${RERANKER_MODEL:-cross-encoder/mmarco-mMiniLMv2-L12-H384-v1}
+LLM_MODEL=${LLM_MODEL:-Qwen/Qwen3-8B}
+LLM_CONTEXT_WINDOW=${LLM_CONTEXT_WINDOW:-8192}
+MAX_OUTPUT_TOKENS=${MAX_OUTPUT_TOKENS:-1500}
+TEMPERATURE=${TEMPERATURE:-0}
+SECRET_KEY=${SECRET_KEY}
+CORS_ORIGINS=${CORS_ORIGINS}
+ENVEOF
+
+            # Pull latest images if using ECR, otherwise rebuild locally
+            if [ -n "${REGISTRY}" ]; then
+              echo "${ECR_PASSWORD}" | docker login --username AWS --password-stdin "${REGISTRY}"
+              docker compose -f "${COMPOSE_FILE}" pull
+            fi
+
+            # Start stack
+            docker compose -f "${COMPOSE_FILE}" up -d
+
+            # Wait for backend to be healthy
+            for i in $(seq 1 30); do
+              if curl -sf http://127.0.0.1:8001/health > /dev/null 2>&1; then
+                echo "Backend is healthy"
+                break
+              fi
+              echo "Waiting for backend... (${i}/30)"
+              sleep 10
+            done
+
+            # Cleanup old images
+            docker image prune -f
+
+            echo "Deployment complete"
+          EOF
+
+          rm -f /tmp/ec2_key
+
+      - name: Notify deployment status
+        if: always()
+        run: |
+          echo "Deployment ${{ job.status }} for ${{ github.ref }}"
+        env:
+          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
+        run: |
+          if [ -n "${SLACK_WEBHOOK}" ]; then
+            curl -X POST -H 'Content-type: application/json' \
+              --data "{\"text\":\"Local RAG Assistant deployment ${{ job.status }} on ${{ github.ref_name }}\"}" \
+              "${SLACK_WEBHOOK}" || true
+          fi

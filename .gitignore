@@ -1,6 +1,9 @@
 .venv/
 __pycache__/
 .env
+.env.local
+.env.staging
+.env.production
 *.pyc
 chroma_db/
 chat_history.db

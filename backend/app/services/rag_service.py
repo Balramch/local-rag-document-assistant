@@ -1,5 +1,7 @@
 import time
 
+from starlette.concurrency import run_in_threadpool
+
 from backend.app.services.rag_agent import run_agent
 
 
@@ -23,6 +25,7 @@ class RAGService:
         search_mode: str = "mmr",
         agent_mode: bool = False,
         document_language: str | None = None,
+        user_llm_config: dict | None = None,
     ):
         if agent_mode:
 
@@ -39,6 +42,7 @@ class RAGService:
             source_ids=source_ids,
             search_mode=search_mode,
             document_language=document_language,
+            user_llm_config=user_llm_config,
         )
 
         # Ollama does not provide usage metadata for this non-streaming path.
@@ -78,6 +82,7 @@ class RAGService:
         search_mode: str = "mmr",
         agent_mode: bool = False,
         document_language: str | None = None,
+        user_llm_config: dict | None = None,
         app=None
     ):
         """
@@ -89,15 +94,19 @@ class RAGService:
         if agent_mode:
             start_time = time.perf_counter()
 
-            # Agent mode: run the full graph, then stream the answer
-            answer, sources, trace = run_agent(
+            # Agent mode: run the full graph, then stream the answer.
+            # run_agent is blocking (LangGraph invoke), so run it in a
+            # threadpool to avoid blocking the event loop while streaming.
+            answer, sources, trace = await run_in_threadpool(
+                run_agent,
                 app=app,
                 question=question,
                 source=source,
                 source_ids=source_ids,
                 search_mode=search_mode,
                 document_language=document_language,
-                agent_mode=True
+                agent_mode=True,
+                user_llm_config=user_llm_config,
             )
             total_ms = round((time.perf_counter() - start_time) * 1000, 1)
 
@@ -129,7 +138,8 @@ class RAGService:
             source=source,
             source_ids=source_ids,
             search_mode=search_mode,
-            document_language=document_language
+            document_language=document_language,
+            user_llm_config=user_llm_config,
         ):
 
             sources = []

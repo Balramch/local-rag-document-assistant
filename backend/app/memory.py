@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional
+from uuid import uuid4
 
 import os
 
@@ -32,6 +33,9 @@ class ChatMemory:
         self.db_path = Path(db_path) if db_path is not None else DEFAULT_DB_PATH
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
+        # In-memory cache for ownership migration flag so we don't hit the DB
+        # on every document list request after migration is complete.
+        self._ownership_migrated_cache: Optional[bool] = None
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -198,6 +202,52 @@ class ChatMemory:
                 conn.commit()
             except sqlite3.OperationalError:
                 pass  # Column already exists
+            conn.commit()
+
+            # Create user LLM config table (API keys for external models)
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_llm_config (
+                    user_id           TEXT PRIMARY KEY,
+                    provider          TEXT NOT NULL CHECK (provider IN ('openai', 'anthropic', 'google', 'groq', 'custom')),
+                    api_key_encrypted TEXT NOT NULL,
+                    model_name        TEXT NOT NULL,
+                    base_url          TEXT,
+                    created_at        TEXT NOT NULL,
+                    updated_at        TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id)
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_llm_profiles (
+                    config_id         TEXT PRIMARY KEY,
+                    user_id           TEXT NOT NULL,
+                    provider          TEXT NOT NULL CHECK (
+                        provider IN ('openai', 'anthropic', 'google', 'groq', 'custom')
+                    ),
+                    api_key_encrypted TEXT NOT NULL,
+                    model_name        TEXT NOT NULL,
+                    base_url          TEXT,
+                    created_at        TEXT NOT NULL,
+                    updated_at        TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id)
+                );
+                """
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO user_llm_profiles (
+                    config_id, user_id, provider, api_key_encrypted,
+                    model_name, base_url, created_at, updated_at
+                )
+                SELECT
+                    'legacy:' || user_id, user_id, provider, api_key_encrypted,
+                    model_name, base_url, created_at, updated_at
+                FROM user_llm_config
+                """
+            )
             conn.commit()
 
             # Create evaluation snapshots table for trend history
@@ -411,6 +461,246 @@ class ChatMemory:
             ).fetchone()
         return self._public_user(row) if row else None
 
+    def set_llm_config(
+        self,
+        user_id: str,
+        provider: str,
+        api_key: str,
+        model_name: str,
+        base_url: str | None = None,
+        secret_key: str = "",
+    ) -> dict:
+        """Save or update a user's LLM API key configuration."""
+        from backend.app.security import encrypt_secret
+
+        now = _now()
+        encrypted_key = encrypt_secret(secret_key, api_key)
+        with self._connect() as conn:
+            # Upsert: insert or replace
+            conn.execute(
+                """
+                INSERT INTO user_llm_config (
+                    user_id, provider, api_key_encrypted, model_name,
+                    base_url, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    provider = excluded.provider,
+                    api_key_encrypted = excluded.api_key_encrypted,
+                    model_name = excluded.model_name,
+                    base_url = excluded.base_url,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    user_id,
+                    provider,
+                    encrypted_key,
+                    model_name,
+                    base_url,
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return {
+            "user_id": user_id,
+            "provider": provider,
+            "model_name": model_name,
+            "base_url": base_url,
+            "has_api_key": True,
+            "updated_at": now,
+        }
+
+    def get_llm_config(self, user_id: str, secret_key: str = "") -> dict | None:
+        """Get user's LLM config (without exposing the raw API key)."""
+        from backend.app.security import decrypt_secret
+
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT user_id, provider, api_key_encrypted, model_name,
+                       base_url, created_at, updated_at
+                FROM user_llm_config WHERE user_id = ?
+                """,
+                (user_id,),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "user_id": row["user_id"],
+            "provider": row["provider"],
+            "model_name": row["model_name"],
+            "base_url": row["base_url"],
+            "has_api_key": bool(row["api_key_encrypted"]),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            # Decrypted key - only for internal use, never return to client
+            "_api_key": decrypt_secret(secret_key, row["api_key_encrypted"]) if secret_key else None,
+        }
+
+    def delete_llm_config(self, user_id: str) -> bool:
+        """Delete all of a user's LLM configurations."""
+        with self._connect() as conn:
+            profiles = conn.execute(
+                "DELETE FROM user_llm_profiles WHERE user_id = ?",
+                (user_id,),
+            )
+            legacy = conn.execute(
+                "DELETE FROM user_llm_config WHERE user_id = ?",
+                (user_id,),
+            )
+            conn.commit()
+        return profiles.rowcount > 0 or legacy.rowcount > 0
+
+    def list_llm_profiles(self, user_id: str) -> list[dict]:
+        """List a user's configured models without exposing API keys."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT config_id, provider, model_name, base_url,
+                       api_key_encrypted, created_at, updated_at
+                FROM user_llm_profiles
+                WHERE user_id = ?
+                ORDER BY created_at, config_id
+                """,
+                (user_id,),
+            ).fetchall()
+        return [
+            {
+                "config_id": row["config_id"],
+                "provider": row["provider"],
+                "model_name": row["model_name"],
+                "base_url": row["base_url"],
+                "has_api_key": bool(row["api_key_encrypted"]),
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+            }
+            for row in rows
+        ]
+
+    def get_llm_profile(
+        self,
+        user_id: str,
+        config_id: str,
+        secret_key: str = "",
+    ) -> dict | None:
+        """Get one of a user's configured models for internal use."""
+        from backend.app.security import decrypt_secret
+
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT config_id, provider, api_key_encrypted, model_name,
+                       base_url, created_at, updated_at
+                FROM user_llm_profiles
+                WHERE user_id = ? AND config_id = ?
+                """,
+                (user_id, config_id),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "config_id": row["config_id"],
+            "provider": row["provider"],
+            "model_name": row["model_name"],
+            "base_url": row["base_url"],
+            "has_api_key": bool(row["api_key_encrypted"]),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "_api_key": (
+                decrypt_secret(secret_key, row["api_key_encrypted"])
+                if secret_key
+                else None
+            ),
+        }
+
+    def save_llm_profile(
+        self,
+        user_id: str,
+        provider: str,
+        api_key: str,
+        model_name: str,
+        base_url: str | None = None,
+        config_id: str | None = None,
+        secret_key: str = "",
+    ) -> dict:
+        """Add or update an encrypted provider/model profile."""
+        from backend.app.security import encrypt_secret
+
+        now = _now()
+        with self._connect() as conn:
+            if config_id:
+                existing = conn.execute(
+                    """
+                    SELECT config_id FROM user_llm_profiles
+                    WHERE user_id = ? AND config_id = ?
+                    """,
+                    (user_id, config_id),
+                ).fetchone()
+                if existing is None:
+                    raise ValueError("LLM configuration not found.")
+                conn.execute(
+                    """
+                    UPDATE user_llm_profiles
+                    SET provider = ?, api_key_encrypted = ?, model_name = ?,
+                        base_url = ?, updated_at = ?
+                    WHERE user_id = ? AND config_id = ?
+                    """,
+                    (
+                        provider,
+                        encrypt_secret(secret_key, api_key),
+                        model_name,
+                        base_url,
+                        now,
+                        user_id,
+                        config_id,
+                    ),
+                )
+            else:
+                config_id = str(uuid4())
+                conn.execute(
+                    """
+                    INSERT INTO user_llm_profiles (
+                        config_id, user_id, provider, api_key_encrypted,
+                        model_name, base_url, created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        config_id,
+                        user_id,
+                        provider,
+                        encrypt_secret(secret_key, api_key),
+                        model_name,
+                        base_url,
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+        return {
+            "config_id": config_id,
+            "provider": provider,
+            "model_name": model_name,
+            "base_url": base_url,
+            "has_api_key": True,
+            "created_at": now,
+            "updated_at": now,
+        }
+
+    def delete_llm_profile(self, user_id: str, config_id: str) -> bool:
+        """Delete one configured model belonging to a user."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                DELETE FROM user_llm_profiles
+                WHERE user_id = ? AND config_id = ?
+                """,
+                (user_id, config_id),
+            )
+            conn.commit()
+        return cursor.rowcount > 0
+
     def list_users(self) -> list[dict]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -474,8 +764,11 @@ class ChatMemory:
                 (now,),
             )
             conn.commit()
+            self._ownership_migrated_cache = True
 
     def document_ownership_migrated(self) -> bool:
+        if self._ownership_migrated_cache is not None:
+            return self._ownership_migrated_cache
         with self._connect() as conn:
             row = conn.execute(
                 """
@@ -483,7 +776,9 @@ class ChatMemory:
                 WHERE migration_name = 'document_ownership'
                 """
             ).fetchone()
-        return row is not None
+        result = row is not None
+        self._ownership_migrated_cache = result
+        return result
 
     def add_document_owner(self, document_id: str, owner_user_id: str) -> None:
         with self._connect() as conn:

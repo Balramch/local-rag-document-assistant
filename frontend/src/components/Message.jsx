@@ -96,8 +96,30 @@ function formatLatency(totalMs) {
 }
 
 function renderAssistantAnswer(content) {
+  // Ensure content is a string to prevent [object Object] display.
+  // content may occasionally arrive as an object (e.g. a malformed SSE
+  // payload); extract meaningful text instead of String(obj) which yields
+  // "[object Object]".
+  let text = "";
+  if (content == null) {
+    text = "";
+  } else if (typeof content === "string") {
+    text = content;
+  } else if (typeof content === "object") {
+    if (typeof content.content === "string") {
+      text = content.content;
+    } else if (typeof content.answer === "string") {
+      text = content.answer;
+    } else if (typeof content.text === "string") {
+      text = content.text;
+    } else {
+      text = "[No renderable content]";
+    }
+  } else {
+    text = String(content);
+  }
   const blocks = [];
-  const lines = content.split(/\r?\n/);
+  const lines = text.split(/\r?\n/);
   let codeLines = [];
   let inCodeBlock = false;
 
@@ -200,10 +222,14 @@ export function Message({
   sources = [],
 }) {
   const isAssistant = message.role === "assistant";
+  // Defensive: `sources` must always be an array. If a message arrives with a
+  // non-array sources value (null/object/string), fall back to [] so the
+  // chat rendering never crashes on "sources.map is not a function".
+  const safeSources = Array.isArray(sources) ? sources : [];
   const uniqueSources = Array.from(
     new Map(
-      sources.map((source) => [
-        `${source.name}\u0000${source.description}\u0000${source.content}`,
+      safeSources.map((source) => [
+        `${String(source.name || "")}\u0000${String(source.description || "")}\u0000${String(source.content || "")}`,
         source,
       ])
     ).values()
@@ -396,7 +422,7 @@ export function Message({
         </div>
       </div>
 
-      {(!streaming || message.content) && (
+      {(!streaming || (message.content && typeof message.content === "string")) && (
         <div className="message-bubble">
           {replyContext && (
             <div className="reply-context">
@@ -449,8 +475,11 @@ export function Message({
           ) : (
             <div className={`message-text ${isAssistant ? "assistant-answer" : ""}`}>
               {isAssistant
-                ? renderAssistantAnswer(message.content)
-                : message.content.split("\n").map(
+                ? renderAssistantAnswer(message.content || "")
+                : (typeof message.content === "string"
+                    ? message.content
+                    : String(message.content || "")
+                  ).split("\n").map(
                     (line, index) => (
                       <p key={index}>
                         {renderInlineText(line, `user-${index}`)}
@@ -492,12 +521,12 @@ export function Message({
 
                       <div className="source-details">
                         <div className="source-details-header">
-                          <strong>{source.name}</strong>
+                          <strong>{typeof source.name === "string" ? source.name : String(source.name || "")}</strong>
                           <button
                             className="icon-button copy-source-button"
                             onClick={(event) => {
                               event.stopPropagation();
-                              copyToClipboard(source.content).catch(() => {
+                              copyToClipboard(typeof source.content === "string" ? source.content : String(source.content || "")).catch(() => {
                                 // Ignore clipboard errors for source copy
                               });
                             }}
@@ -507,8 +536,8 @@ export function Message({
                             <Copy size={14} />
                           </button>
                         </div>
-                        <span>{source.description}</span>
-                        <p>{source.content}</p>
+                        <span>{typeof source.description === "string" ? source.description : String(source.description || "")}</span>
+                        <p>{typeof source.content === "string" ? source.content : String(source.content || "")}</p>
                       </div>
                     </div>
                   ))}

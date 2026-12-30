@@ -1,6 +1,7 @@
+
 """Real-time per-message Ragas evaluation service.
 
-Evaluates individual chat responses using Ollama (qwen3:8b) as the
+Evaluates individual chat responses using vLLM (OpenAI-compatible API) as the
 evaluator LLM. Computes faithfulness and answer_relevancy scores.
 """
 
@@ -9,43 +10,60 @@ import os
 import json
 import re
 import urllib.request
-OLLAMA_BASE_URL = os.getenv(
-    "OLLAMA_BASE_URL",
-    "http://127.0.0.1:11434"
+from urllib.error import HTTPError, URLError
+
+VLLM_BASE_URL = os.getenv(
+    "VLLM_BASE_URL",
+    "http://127.0.0.1:8000"
 )
-# OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 EVALUATOR_MODEL = os.getenv(
     "EVALUATOR_MODEL",
-    "llama3.1:8b"
+    "Qwen/Qwen3-8B"
 )
 
 
 class RagasEvaluator:
-    """Evaluates a single RAG response using Ollama directly."""
+    """Evaluates a single RAG response using vLLM (OpenAI-compatible API)."""
 
     def __init__(self) -> None:
-        self._base_url = OLLAMA_BASE_URL
+        self._base_url = VLLM_BASE_URL.rstrip("/")
         self._model = EVALUATOR_MODEL
 
-    def _call_ollama(self, prompt: str) -> str:
-        """Call Ollama generate API and return response text."""
+    def _call_vllm(self, prompt: str) -> str:
+        """Call vLLM chat completions API and return response text."""
         data = json.dumps(
             {
                 "model": self._model,
-                "prompt": prompt,
-                "stream": False,
+                "messages": [
+                    {"role": "user", "content": prompt}
+                ],
                 "temperature": 0,
+                "stream": False,
             }
         ).encode("utf-8")
         req = urllib.request.Request(
-            f"{self._base_url}/api/generate",
+            f"{self._base_url}/v1/chat/completions",
             data=data,
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            result = json.loads(resp.read().decode())
-        return result.get("response", "")
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                result = json.loads(resp.read().decode())
+        except HTTPError as error:
+            body = error.read().decode() if error.fp else ""
+            raise RuntimeError(
+                f"vLLM returned HTTP {error.code}: {body}"
+            ) from error
+        except (URLError, OSError) as error:
+            raise RuntimeError(
+                f"Cannot connect to vLLM at {self._base_url}: {error}"
+            ) from error
+
+        choices = result.get("choices", [])
+        if not choices:
+            return ""
+        return choices[0].get("message", {}).get("content", "")
 
     def evaluate(
         self,
@@ -54,7 +72,7 @@ class RagasEvaluator:
         contexts: list[str],
         reference: str | None = None,
     ) -> dict:
-        """Evaluate a RAG response using Ollama as the judge."""
+        """Evaluate a RAG response using vLLM as the judge."""
 
         # Faithfulness: does the answer stay grounded in context?
         faithfulness_prompt = (
@@ -67,7 +85,7 @@ class RagasEvaluator:
             f"Answer: {response}\n\n"
             "Score (0-1, just the number):"
         )
-        faithfulness_text = self._call_ollama(faithfulness_prompt)
+        faithfulness_text = self._call_vllm(faithfulness_prompt)
         faithfulness = self._parse_score(faithfulness_text)
 
         # Answer relevancy: does the answer address the question?
@@ -79,7 +97,7 @@ class RagasEvaluator:
             f"Answer: {response}\n\n"
             "Score (0-1, just the number):"
         )
-        relevancy_text = self._call_ollama(relevancy_prompt)
+        relevancy_text = self._call_vllm(relevancy_prompt)
         answer_relevancy = self._parse_score(relevancy_text)
 
         return {

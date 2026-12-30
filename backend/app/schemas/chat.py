@@ -1,9 +1,9 @@
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from config import MAX_HISTORY_MESSAGES, MAX_HISTORY_TOKENS
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class ChatRequest(BaseModel):
@@ -37,6 +37,18 @@ class ChatRequest(BaseModel):
     )
 
     document_language: str | None = None
+
+    model: str | None = Field(
+        None,
+        description="Selected local model name or custom configuration ID.",
+    )
+
+    @field_validator("session_id", mode="before")
+    @classmethod
+    def normalize_empty_session_id(cls, value: Any) -> Any:
+        if isinstance(value, str) and value.strip().lower() == "null":
+            return None
+        return value
 
 
 class MessageEditRequest(BaseModel):

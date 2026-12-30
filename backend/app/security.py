@@ -2,8 +2,27 @@ import hashlib
 import hmac
 import secrets
 
+from cryptography.fernet import Fernet
+
 
 PASSWORD_ITERATIONS = 600_000
+
+
+def _get_fernet(secret_key: str) -> Fernet:
+    """Derive a Fernet key from the app SECRET_KEY."""
+    from hashlib import sha256
+    key = sha256(secret_key.encode("utf-8")).digest()
+    return Fernet(__import__("base64").urlsafe_b64encode(key))
+
+
+def encrypt_secret(secret_key: str, plaintext: str) -> str:
+    """Encrypt a sensitive string (e.g. API key) with Fernet."""
+    return _get_fernet(secret_key).encrypt(plaintext.encode("utf-8")).decode("utf-8")
+
+
+def decrypt_secret(secret_key: str, ciphertext: str) -> str:
+    """Decrypt a previously encrypted string."""
+    return _get_fernet(secret_key).decrypt(ciphertext.encode("utf-8")).decode("utf-8")
 
 
 def hash_password(password: str) -> str:

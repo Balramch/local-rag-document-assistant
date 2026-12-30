@@ -9,7 +9,7 @@ Detects the language of input text to apply appropriate processing:
 from typing import Optional
 
 try:
-    from src.language_detect import detect, DetectorFactory
+    from langdetect import detect, DetectorFactory
     HAS_LANGDETECT = True
     # Set seed for deterministic detection
     DetectorFactory.seed = 0

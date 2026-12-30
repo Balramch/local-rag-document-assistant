@@ -1,0 +1,113 @@
+
+# ============================================================
+# Local RAG Document Assistant — Backend (PRODUCTION)
+# Python + FastAPI + ChromaDB + vLLM
+# Multi-stage build with non-root user
+# ============================================================
+
+# ------------------------------------------------------------
+# Stage 1: Builder
+# ------------------------------------------------------------
+FROM python:3.14-slim AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1
+
+WORKDIR /app
+
+# Install compiler tools required by Python packages
+# such as sentence-transformers, chromadb, and other native extensions.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install uv
+RUN pip install --no-cache-dir uv
+
+# Copy dependency files
+COPY pyproject.toml uv.lock ./
+
+# Export locked dependencies to requirements.txt
+RUN uv export \
+    --frozen \
+    --no-dev \
+    --no-emit-project \
+    -o requirements.txt
+
+# Install Python dependencies into a isolated prefix
+RUN pip install \
+    --no-cache-dir \
+    --prefix=/install \
+    -r requirements.txt
+
+
+# ------------------------------------------------------------
+# Stage 2: Runtime
+# ------------------------------------------------------------
+FROM python:3.14-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
+    CHROMA_DIR=/chroma_db \
+    DATA_DIR=/data \
+    UPLOAD_DIR=/app/uploads \
+    CHAT_HISTORY_DB_PATH=/app/chat_memory/chat_history.db
+
+WORKDIR /app
+
+# Create a non-root user for running the application
+RUN groupadd -g 1000 raguser && \
+    useradd -u 1000 -g raguser -m -s /bin/bash raguser
+
+# Install only runtime system dependencies.
+# libgomp1 provides the OpenMP runtime used by compiled Python packages.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    ca-certificates \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy installed Python dependencies from builder
+COPY --from=builder /install /usr/local
+
+# Copy application configuration and source code
+COPY config.py ./
+COPY src ./src
+COPY backend ./backend
+COPY pyproject.toml ./
+
+# Create application directories with proper ownership
+RUN mkdir -p \
+    /chroma_db \
+    /data \
+    /app/uploads \
+    /app/chat_memory \
+    && chown -R raguser:raguser /app /chroma_db /data
+
+# Switch to non-root user
+USER raguser
+
+# Expose FastAPI port
+EXPOSE 8001
+
+# Health check
+HEALTHCHECK --interval=30s \
+    --timeout=10s \
+    --start-period=120s \
+    --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8001/health || exit 1
+
+# Start FastAPI with production settings
+# Use a single worker with uvicorn; scale horizontally with multiple containers
+CMD ["uvicorn", "backend.app.main:app", \
+     "--host", "0.0.0.0", \
+     "--port", "8001", \
+     "--workers", "1", \
+     "--limit-concurrency", "100", \
+     "--timeout-keep-alive", "30", \
+     "--access-log", "-"]

@@ -14,6 +14,7 @@ from config import config, reload as config_reload
 
 from backend.app.api.auth import router as auth_router, require_admin
 from backend.app.api.chat import router as chat_router
+from backend.app.api.llm_config import router as llm_config_router
 from backend.app.api.models import router as models_router
 from backend.app.api.documents import router as documents_router
 from backend.app.api.users import router as users_router
@@ -54,6 +55,9 @@ async def lifespan(app: FastAPI):
         db_path=os.getenv("CHAT_HISTORY_DB_PATH")
     )
     app.state.chat_memory = chat_memory
+
+    # Store secret key for LLM config encryption
+    app.state.secret_key = os.getenv("SECRET_KEY", "default-secret-change-me-in-production")
 
     print("[STARTUP] Initializing RAG application...")
 
@@ -176,6 +180,7 @@ app.include_router(users_router)
 app.include_router(chat_router)
 app.include_router(models_router)
 app.include_router(documents_router)
+app.include_router(llm_config_router)
 
 
 @app.get("/")
@@ -188,30 +193,39 @@ def root():
 @app.get("/health")
 def health(request: Request):
 
-    # Check Ollama connectivity via the models router logic.
-    ollama_status = "unavailable"
+    # ------------------------------------------------------------------
+    # Check LLM backend connectivity (Ollama for local, vLLM for
+    # staging/production).
+    # ------------------------------------------------------------------
+    from config import config
+
+    llm_status = "unavailable"
     try:
         import json
         from urllib.error import HTTPError, URLError
         from urllib.request import Request as UrlRequest, urlopen
 
-        # ollama_base_url = "http://127.0.0.1:11434"
-        ollama_base_url = os.getenv(
-            "OLLAMA_BASE_URL",
-            "http://127.0.0.1:11434"
-        )
-        url = f"{ollama_base_url.rstrip('/')}/api/tags"
+        if config.use_ollama:
+            # Ollama: GET /api/tags lists installed models
+            url = f"{config.ollama_base_url.rstrip('/')}/api/tags"
+        else:
+            # vLLM: GET /v1/models lists served models
+            url = f"{config.vllm_base_url.rstrip('/')}/v1/models"
+
         req = UrlRequest(
             url,
             headers={"Accept": "application/json"},
             method="GET",
         )
-        with urlopen(req, timeout=3) as response:
+        with urlopen(req, timeout=5) as response:
             payload = json.loads(response.read().decode("utf-8"))
-        models = payload.get("models", [])
-        ollama_status = "healthy" if models else "no_models"
+        if config.use_ollama:
+            models = payload.get("models", [])
+        else:
+            models = payload.get("data", [])
+        llm_status = "healthy" if models else "no_models"
     except Exception:
-        ollama_status = "unavailable"
+        llm_status = "unavailable"
 
     # Check ChromaDB connectivity.
     chromadb_status = "unavailable"
@@ -232,7 +246,7 @@ def health(request: Request):
         memory_status = "unavailable"
 
     all_healthy = (
-        ollama_status == "healthy"
+        llm_status == "healthy"
         and chromadb_status == "healthy"
         and memory_status == "healthy"
     )
@@ -241,7 +255,8 @@ def health(request: Request):
     status_code=200 if all_healthy else 503,
     content={
         "status": "healthy" if all_healthy else "degraded",
-        "ollama": ollama_status,
+        "llm": llm_status,
+        "llm_backend": "ollama" if config.use_ollama else "vllm",
         "chromadb": chromadb_status,
         "chat_memory": memory_status,
     },

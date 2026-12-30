@@ -94,7 +94,7 @@ class TestHealth:
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "healthy"
-        assert "ollama" in data
+        assert "vllm" in data
         assert "chromadb" in data
         assert "chat_memory" in data
 

@@ -1,5 +1,6 @@
 
 from dataclasses import dataclass
+import re
 import time
 
 from config import (
@@ -10,13 +11,94 @@ from config import (
     MAX_RETRIEVAL_TOKENS,
     estimate_tokens,
 )
-from langchain_ollama import ChatOllama
+from langchain_openai import ChatOpenAI
 from sentence_transformers import CrossEncoder
 
 
 # ==========================================
 # Configuration
 # ==========================================
+
+THINKING_OPEN_TAGS = ("<think>", "<thinking>")
+THINKING_CLOSE_TAGS = ("</think>", "</thinking>")
+THINKING_OPEN_PATTERN = re.compile(r"<think(?:ing)?>", re.IGNORECASE)
+THINKING_CLOSE_PATTERN = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
+
+
+def _pending_tag_prefix_length(text: str, tags: tuple[str, ...]) -> int:
+    text = text.lower()
+    return max(
+        (
+            length
+            for tag in tags
+            for length in range(1, min(len(text), len(tag) - 1) + 1)
+            if text.endswith(tag[:length])
+        ),
+        default=0,
+    )
+
+
+class ThinkingTagFilter:
+    """Strip model thinking blocks incrementally without buffering the answer."""
+
+    def __init__(self):
+        self._buffer = ""
+        self._inside_thinking = False
+
+    def feed(self, chunk: str) -> str:
+        self._buffer += chunk
+        output = []
+
+        while self._buffer:
+            if self._inside_thinking:
+                match = THINKING_CLOSE_PATTERN.search(self._buffer)
+                if match:
+                    self._buffer = self._buffer[match.end():]
+                    self._inside_thinking = False
+                    continue
+
+                pending = _pending_tag_prefix_length(
+                    self._buffer,
+                    THINKING_CLOSE_TAGS,
+                )
+                self._buffer = self._buffer[-pending:] if pending else ""
+                break
+
+            match = THINKING_OPEN_PATTERN.search(self._buffer)
+            if match:
+                output.append(self._buffer[:match.start()])
+                self._buffer = self._buffer[match.end():]
+                self._inside_thinking = True
+                continue
+
+            pending = _pending_tag_prefix_length(
+                self._buffer,
+                THINKING_OPEN_TAGS,
+            )
+            safe_length = len(self._buffer) - pending
+            output.append(self._buffer[:safe_length])
+            self._buffer = self._buffer[safe_length:]
+            break
+
+        return "".join(output)
+
+    def finish(self) -> str:
+        if self._inside_thinking:
+            self._buffer = ""
+            return ""
+
+        remaining = self._buffer
+        self._buffer = ""
+        return remaining
+
+
+def strip_thinking_tags(text: str) -> str:
+    """Remove complete or unterminated <think> and <thinking> blocks."""
+    thinking_filter = ThinkingTagFilter()
+    return (
+        thinking_filter.feed(text) + thinking_filter.finish()
+    ).strip()
+
 
 LLM_MODEL = config.llm_model
 
@@ -84,13 +166,13 @@ class RAGApplication:
             max_length=512
         )
 
-        # Initialize local LLM
-        self.llm = ChatOllama(
+        # Initialize LLM via vLLM (OpenAI-compatible API)
+        self.llm = ChatOpenAI(
             model=LLM_MODEL,
-            base_url=config.ollama_base_url,
+            base_url=config.vllm_base_url + "/v1",
+            api_key=config.vllm_api_key,
             temperature=config.temperature,
-            num_ctx=config.llm_context_window,
-            num_predict=config.max_output_tokens,
+            max_tokens=config.max_output_tokens,
         )
 
         # Store the latest reranking results
@@ -117,13 +199,13 @@ class RAGApplication:
             max_length=512
         )
 
-        # Re-initialize the LLM.
-        self.llm = ChatOllama(
+        # Re-initialize the LLM via vLLM.
+        self.llm = ChatOpenAI(
             model=LLM_MODEL,
-            base_url=config.ollama_base_url,
+            base_url=config.vllm_base_url + "/v1",
+            api_key=config.vllm_api_key,
             temperature=config.temperature,
-            num_ctx=config.llm_context_window,
-            num_predict=config.max_output_tokens,
+            max_tokens=config.max_output_tokens,
         )
 
         return {
@@ -289,15 +371,155 @@ class RAGApplication:
             for score, doc in self.last_results
         ], latency_ms
 
+    # ------------------------------------------------------------------
+    # External LLM (user-provided API key)
+    # ------------------------------------------------------------------
 
-    # ======================================
-    # Stage 3: Answer Generation
-    # ======================================
+    def _call_external_llm(
+        self,
+        prompt: str,
+        user_llm_config: dict
+    ) -> str:
+        """
+        Call an external LLM API using the user's API key.
 
-    def generate_answer(self, question, documents):
+        Supports OpenAI, Anthropic, Google, and custom OpenAI-compatible
+        endpoints.
+        """
+        import json
+        from urllib.error import HTTPError, URLError
+        from urllib.request import Request, urlopen
+
+        provider = user_llm_config.get("provider", "custom")
+        api_key = user_llm_config.get("_api_key", "")
+        model_name = user_llm_config.get("model_name", "")
+        base_url = user_llm_config.get("base_url")
+
+        if not api_key:
+            raise ValueError("No API key configured for external LLM.")
+
+        # Build the request based on provider
+        if provider == "openai":
+            url = "https://api.openai.com/v1/chat/completions"
+            headers = {
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+                "User-Agent": "Local-RAG-Assistant/1.0",
+            }
+            payload = {
+                "model": model_name or "gpt-3.5-turbo",
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0,
+                "stream": False,
+            }
+        elif provider == "anthropic":
+            url = "https://api.anthropic.com/v1/messages"
+            headers = {
+                "Content-Type": "application/json",
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                "User-Agent": "Local-RAG-Assistant/1.0",
+            }
+            payload = {
+                "model": model_name or "claude-3-haiku-20240307",
+                "max_tokens": 1024,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+        elif provider == "google":
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+            headers = {
+                "Content-Type": "application/json",
+                "User-Agent": "Local-RAG-Assistant/1.0",
+            }
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": 0,
+                },
+            }
+        elif provider == "groq":
+            # Groq uses an OpenAI-compatible API
+            url = base_url or "https://api.groq.com/openai/v1/chat/completions"
+            if not url.endswith("/v1/chat/completions"):
+                url = url.rstrip("/") + "/v1/chat/completions"
+            headers = {
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+                "User-Agent": "Local-RAG-Assistant/1.0",
+            }
+            payload = {
+                "model": model_name or "default",
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0,
+                "stream": False,
+            }
+        else:
+            # Custom OpenAI-compatible endpoint
+            url = base_url or "http://127.0.0.1:8000/v1/chat/completions"
+            url = url.rstrip("/")
+            if not url.endswith("/v1/chat/completions"):
+                if url.endswith("/v1"):
+                    url = url + "/chat/completions"
+                elif "/v1" not in url:
+                    url = url + "/v1/chat/completions"
+                else:
+                    url = url + "/v1/chat/completions"
+            headers = {
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+                "User-Agent": "Local-RAG-Assistant/1.0",
+            }
+            payload = {
+                "model": model_name or "default",
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0,
+                "stream": False,
+            }
+
+        data = json.dumps(payload).encode("utf-8")
+        req = Request(url, data=data, headers=headers, method="POST")
+
+        try:
+            with urlopen(req, timeout=120) as response:
+                result = json.loads(response.read().decode("utf-8"))
+        except HTTPError as error:
+            body = error.read().decode() if error.fp else ""
+            raise RuntimeError(
+                f"LLM API returned HTTP {error.code}: {body}"
+            ) from error
+        except (URLError, OSError) as error:
+            raise RuntimeError(
+                f"Cannot connect to LLM API at {url}: {error}"
+            ) from error
+
+        # Parse response based on provider
+        if provider == "anthropic":
+            content_blocks = result.get("content", [])
+            if content_blocks:
+                return content_blocks[0].get("text", "")
+            return ""
+        elif provider == "google":
+            candidates = result.get("candidates", [])
+            if candidates:
+                parts = candidates[0].get("content", {}).get("parts", [])
+                if parts:
+                    return parts[0].get("text", "")
+            return ""
+        else:
+            # OpenAI-compatible
+            choices = result.get("choices", [])
+            if choices:
+                return choices[0].get("message", {}).get("content", "")
+            return ""
+
+
+    def generate_answer(self, question, documents, user_llm_config=None):
         """
         Generate an answer using only
         the retrieved document context.
+
+        If user_llm_config is provided, uses the user's external
+        LLM API instead of the local vLLM server.
         """
 
         if not documents:
@@ -326,6 +548,10 @@ Rules:
    retrieved documents.
 5. Provide clear and technically accurate answers.
 6. Keep the answer focused on the question.
+7. CRITICAL: Do not output any reasoning, thinking,
+   or analysis process. Do not use phrases like "Okay,",
+   "Let me", "I need to", "First,", or "So,". Output only
+   the final answer directly.
 
 Context:
 
@@ -338,16 +564,25 @@ Question:
 Answer:
 """
 
+        # If user has configured an external LLM, use it
+        if user_llm_config and user_llm_config.get("_api_key"):
+            return strip_thinking_tags(
+                self._call_external_llm(prompt, user_llm_config)
+            )
+
         response = self.llm.invoke(prompt)
 
-        return response.content
+        return strip_thinking_tags(response.content)
 
-    async def generate_answer_stream(self, question, documents):
+    async def generate_answer_stream(self, question, documents, user_llm_config=None):
         """
         Stream an answer token-by-token using only
         the retrieved document context.
 
         Yields answer chunks followed by GenerationUsage metadata.
+
+        If user_llm_config is provided, uses the user's external
+        LLM API instead of the local vLLM server.
         """
 
         start_time = time.perf_counter()
@@ -384,6 +619,10 @@ Rules:
    retrieved documents.
 5. Provide clear and technically accurate answers.
 6. Keep the answer focused on the question.
+7. CRITICAL: Do not output any reasoning, thinking,
+   or analysis process. Do not use phrases like "Okay,",
+   "Let me", "I need to", "First,", or "So,". Output only
+   the final answer directly.
 
 Context:
 
@@ -396,8 +635,26 @@ Question:
 Answer:
 """
 
+        # If user has configured an external LLM, use it
+        if user_llm_config and user_llm_config.get("_api_key"):
+            answer = strip_thinking_tags(
+                self._call_external_llm(prompt, user_llm_config)
+            )
+            # Yield the answer in chunks for streaming effect
+            words = answer.split()
+            for i, word in enumerate(words):
+                token = word + (" " if i < len(words) - 1 else "")
+                yield token
+            yield GenerationUsage(
+                latency_ms=(time.perf_counter() - start_time) * 1000,
+                input_tokens=estimate_tokens(prompt),
+                output_tokens=estimate_tokens(answer),
+            )
+            return
+
         input_tokens = None
         output_tokens = None
+        thinking_filter = ThinkingTagFilter()
         async for chunk in self.llm.astream(prompt):
 
             usage = getattr(chunk, "usage_metadata", None)
@@ -406,8 +663,13 @@ Answer:
                 output_tokens = usage.get("output_tokens", output_tokens)
 
             if chunk.content:
+                visible_content = thinking_filter.feed(chunk.content)
+                if visible_content:
+                    yield visible_content
 
-                yield chunk.content
+        remaining_content = thinking_filter.finish()
+        if remaining_content:
+            yield remaining_content
 
         yield GenerationUsage(
             latency_ms=(time.perf_counter() - start_time) * 1000,
@@ -426,7 +688,8 @@ Answer:
         source=None,
         source_ids=None,
         search_mode="mmr",
-        document_language=None
+        document_language=None,
+        user_llm_config=None
     ):
         """
         Execute the complete RAG workflow:
@@ -459,7 +722,8 @@ Answer:
         # Stage 3: Answer generation
         answer = self.generate_answer(
             question=question,
-            documents=final_documents
+            documents=final_documents,
+            user_llm_config=user_llm_config
         )
 
         total_latency_ms = (time.perf_counter() - total_start) * 1000
@@ -485,7 +749,8 @@ Answer:
         source=None,
         source_ids=None,
         search_mode="mmr",
-        document_language=None
+        document_language=None,
+        user_llm_config=None
     ):
         """
         Execute the complete RAG workflow with streaming:
@@ -518,7 +783,8 @@ Answer:
         # Stage 3: Stream answer generation
         async for item in self.generate_answer_stream(
             question=question,
-            documents=final_documents
+            documents=final_documents,
+            user_llm_config=user_llm_config
         ):
 
             if isinstance(item, GenerationUsage):
