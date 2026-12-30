@@ -245,21 +245,22 @@ def health(request: Request):
         memory_status = "unavailable"
 
     all_healthy = (
-        llm_status == "healthy"
-        and chromadb_status == "healthy"
+        chromadb_status == "healthy"
         and memory_status == "healthy"
     )
 
+    # LLM is optional — users can add their own model via the UI.
+    # The backend starts in degraded mode without an LLM backend configured.
     return JSONResponse(
-    status_code=200 if all_healthy else 503,
-    content={
-        "status": "healthy" if all_healthy else "degraded",
-        "llm": llm_status,
-        "llm_backend": "ollama" if config.use_ollama else "vllm",
-        "chromadb": chromadb_status,
-        "chat_memory": memory_status,
-    },
-)
+        status_code=200,
+        content={
+            "status": "healthy" if all_healthy else "degraded",
+            "llm": llm_status,
+            "llm_backend": "ollama" if config.use_ollama else "vllm",
+            "chromadb": chromadb_status,
+            "chat_memory": memory_status,
+        },
+    )
 
 
 @app.get("/metrics", tags=["Monitoring"])

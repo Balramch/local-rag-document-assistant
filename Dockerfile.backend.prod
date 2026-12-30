@@ -81,6 +81,10 @@ COPY src ./src
 COPY backend ./backend
 COPY pyproject.toml ./
 
+# Pre-download embedding model so container startup is fast
+ENV HF_HOME=/app/.cache/huggingface
+RUN mkdir -p /app/.cache/huggingface && chown -R raguser:raguser /app/.cache
+
 # Create application directories with proper ownership
 RUN mkdir -p \
     /chroma_db \
@@ -89,8 +93,15 @@ RUN mkdir -p \
     /app/chat_memory \
     && chown -R raguser:raguser /app /chroma_db /data
 
+# Copy entrypoint script (fixes volume ownership at startup)
+COPY docker-entrypoint.sh /usr/local/bin/
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
 # Switch to non-root user
 USER raguser
+
+# Pre-download the default embedding model (BAAI/bge-m3)
+RUN python -c "from langchain_huggingface import HuggingFaceEmbeddings; emb = HuggingFaceEmbeddings(model_name='BAAI/bge-m3', encode_kwargs={'normalize_embeddings': True}); print('Embedding model downloaded successfully')"
 
 # Expose FastAPI port
 EXPOSE 8001
@@ -102,12 +113,6 @@ HEALTHCHECK --interval=30s \
     --retries=3 \
     CMD curl -fsS http://127.0.0.1:8001/health || exit 1
 
-# Start FastAPI with production settings
-# Use a single worker with uvicorn; scale horizontally with multiple containers
-CMD ["uvicorn", "backend.app.main:app", \
-     "--host", "0.0.0.0", \
-     "--port", "8001", \
-     "--workers", "1", \
-     "--limit-concurrency", "100", \
-     "--timeout-keep-alive", "30", \
-     "--access-log", "-"]
+# Start FastAPI via entrypoint (fixes volume perms, then runs as raguser)
+ENTRYPOINT ["docker-entrypoint.sh"]
+CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1"]
