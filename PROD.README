@@ -1,0 +1,327 @@
+
+# Production Deployment — EC2 (No Ollama, No Mandatory vLLM)
+
+Run the Local RAG Document Assistant on EC2 where **you bring your own LLM**.
+There is no Ollama and no mandatory vLLM service in this stack.
+
+## Two ways to provide the LLM
+
+| Option | How it works | Best for |
+|--------|--------------|----------|
+| **A. Self-hosted vLLM** | You run vLLM (or any OpenAI-compatible endpoint) on your own infrastructure. Set `VLLM_BASE_URL` in `.env` to point at it. | You have a GPU server and want a central model for all users. |
+| **B. "Add Your Own Model"** | Each user enters their own API key (OpenAI, Anthropic, Google, Groq, or custom OpenAI-compatible) via the frontend UI → "Add Your Own Model". Keys are stored encrypted per-user. | You don't want to host any LLM; users pay for their own API usage. |
+
+No central LLM container is started by this compose file.
+
+---
+
+## 1. Recommended EC2 Instance
+
+| Component | Minimum | Recommended |
+|-----------|---------|-------------|
+| Instance | `t3.large` | `c7i.xlarge` or `m7i.xlarge` |
+| vCPU | 2 | 4–8 |
+| Memory | 8 GB | 16 GB |
+| Storage (EBS) | 50 GB gp3 | 100 GB gp3 |
+| OS | Ubuntu 22.04 LTS | Ubuntu 22.04 LTS |
+
+No GPU needed on this EC2 instance — the LLM runs wherever you host it (Option A) or on the user's chosen provider (Option B).
+
+---
+
+## 2. EC2 Security Group
+
+| Port | Service | Source |
+|------|---------|--------|
+| 22 | SSH | Your IP only |
+| 80 | HTTP (Nginx frontend) | `0.0.0.0/0` |
+| 443 | HTTPS (Nginx, after SSL) | `0.0.0.0/0` |
+
+Port 8001 (backend) is **not** exposed publicly — Nginx proxies it.
+
+---
+
+## 3. Initial EC2 Setup (User Data)
+
+Paste into **EC2 → Launch Instance → Advanced details → User data**:
+
+```bash
+#!/bin/bash
+set -e
+
+apt-get update -y
+apt-get upgrade -y
+
+# Install Docker
+apt-get install -y ca-certificates curl gnupg lsb-release
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+echo \
+  "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] \
+  https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+  | tee /etc/apt/sources.list.d/docker.list > /dev/null
+apt-get update -y
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+usermod -aG docker ubuntu
+systemctl enable docker
+systemctl start docker
+
+mkdir -p /opt/local-rag
+chown ubuntu:ubuntu /opt/local-rag
+
+# Swap helps on memory-constrained instances
+fallocate -l 4G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+
+echo "EC2 setup complete."
+```
+
+Log in as `ubuntu`, then:
+```bash
+docker --version
+docker compose version
+```
+
+---
+
+## 4. Clone and Configure
+
+```bash
+cd /opt
+git clone <your-repo-url> local-rag
+cd local-rag
+
+cp .env.production .env
+nano .env
+```
+
+### Edit `.env` — key settings
+
+```env
+ENVIRONMENT=production
+LOG_LEVEL=info
+HOST=0.0.0.0
+PORT=8001
+WORKERS=1
+VITE_API_BASE_URL=/api
+
+# ---------------------------------------------------------------------------
+# Option A: Self-hosted vLLM (uncomment and set if you host vLLM yourself)
+# ---------------------------------------------------------------------------
+# VLLM_BASE_URL=http://your-vllm-server:8000
+# VLLM_MODEL=Qwen/Qwen3-8B
+# VLLM_API_KEY=dummy
+
+# Option B: Leave VLLM_BASE_URL empty and users add their own model via UI.
+VLLM_BASE_URL=
+VLLM_MODEL=
+VLLM_API_KEY=dummy
+
+LLM_MODEL=
+
+# Embedding / Reranker (these always run locally on this EC2 instance)
+EMBEDDING_MODEL=BAAI/bge-m3
+EMBEDDING_NORMALIZE=true
+RERANKER_MODEL=cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
+
+# Retrieval
+RETRIEVAL_TOP_K=8
+MAX_RETRIEVAL_CHUNKS=4
+MAX_RETRIEVAL_TOKENS=3500
+MIN_RELEVANCE_SCORE=0.20
+
+# Chat / Memory
+MAX_HISTORY_MESSAGES=15
+MAX_HISTORY_TOKENS=2000
+SESSION_LIFETIME_DAYS=7
+
+# Caching (disable on small instances to save RAM)
+ENABLE_RESPONSE_CACHE=false
+REDIS_URL=redis://redis:6379/0
+
+# Security — CHANGE THESE
+SECRET_KEY=replace-with-a-long-random-secret-key
+CORS_ORIGINS=https://yourdomain.com
+```
+
+> **Important:** `SECRET_KEY` is used to encrypt user API keys. Set it to a long random string and never change it after users have saved models (otherwise their encrypted keys become undecryptable).
+
+---
+
+## 5. Docker Compose for EC2
+
+Use `docker-compose.ec2.yml` (identical to `docker-compose.prod.yml`, no Ollama, no vLLM service):
+
+```yaml
+services:
+  redis:        # optional response cache
+  backend:      # FastAPI RAG API
+  frontend:     # React SPA via Nginx
+```
+
+No `ollama` service. No `vllm` service.
+
+---
+
+## 6. Start the Stack
+
+```bash
+cd /opt/local-rag
+
+# Build and start
+docker compose -f docker-compose.ec2.yml up -d --build
+
+# Check all services are healthy
+docker compose -f docker-compose.ec2.yml ps
+```
+
+Expected output — all `healthy`:
+
+```
+NAME                     STATUS
+local-rag-redis          healthy
+local-rag-backend        healthy
+local-rag-frontend       healthy
+```
+
+---
+
+## 7. Access the Application
+
+- **Frontend:** `http://<your-ec2-public-ip>` (port 80)
+- **Backend health:** `http://<your-ec2-public-ip>/health`
+- **Backend API (direct):** `http://<your-ec2-public-ip>:8001` (optional)
+
+First time: go to the frontend, run **Auth Setup** (create admin user), then:
+
+### Option A — Using self-hosted vLLM
+Make sure `VLLM_BASE_URL` is set in `.env` and restart backend:
+```bash
+docker compose -f docker-compose.ec2.yml restart backend
+```
+
+### Option B — User adds their own model
+1. Log in to the frontend.
+2. Click the bot icon in the top bar → **"Add Your Own Model"**.
+3. Choose provider (OpenAI / Anthropic / Google / Groq / Custom).
+4. Enter your API key and model name.
+5. Select the new model from the model dropdown.
+6. Start chatting — the model is used only for your session, key stored encrypted.
+
+---
+
+## 8. Add SSL / HTTPS
+
+```bash
+# Install certbot
+sudo apt-get update -y
+sudo apt-get install -y certbot python3-certbot-nginx
+
+# Stop frontend briefly so certbot can bind port 80
+sudo docker compose -f docker-compose.ec2.yml stop frontend
+
+# Get certificate
+sudo certbot certonly --standalone -d yourdomain.com
+
+# Restart frontend
+sudo docker compose -f docker-compose.ec2.yml start frontend
+
+# Auto-renewal cron
+sudo crontab -e
+# Add: 0 0,12 * * * certbot renew --quiet --post-hook "docker compose -f /opt/local-rag/docker-compose.ec2.yml restart frontend"
+```
+
+Then update `nginx/prod.conf` to listen on 443 with your certificates and mount them as volumes.
+
+---
+
+## 9. Auto-Start on EC2 Reboot
+
+```bash
+sudo tee /etc/systemd/system/local-rag.service > /dev/null <<'EOF'
+[Unit]
+Description=Local RAG Document Assistant
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/local-rag
+ExecStart=/usr/bin/docker compose -f docker-compose.ec2.yml up -d
+ExecStop=/usr/bin/docker compose -f docker-compose.ec2.yml down
+User=ubuntu
+Group=ubuntu
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable local-rag.service
+sudo systemctl start local-rag.service
+```
+
+---
+
+## 10. Monitoring & Logs
+
+```bash
+# All logs
+docker compose -f docker-compose.ec2.yml logs -f
+
+# Specific service
+docker compose -f docker-compose.ec2.yml logs -f backend
+docker compose -f docker-compose.ec2.yml logs -f frontend
+
+# Resource usage
+docker stats
+
+# Health check
+curl http://localhost:8001/health
+curl http://localhost/health
+```
+
+---
+
+## 11. Backup
+
+```bash
+docker compose -f docker-compose.ec2.yml exec backend tar czf - \
+  /chroma_db /app/chat_memory /app/uploads > local-rag-backup-$(date +%F).tar.gz
+
+# Copy off EC2
+scp local-rag-backup-*.tar.gz your-local-machine:/backups/
+```
+
+User API keys (Option B) are stored encrypted in the `chat_memory_data` volume — include it in backups.
+
+---
+
+## 12. Stop / Remove
+
+```bash
+# Stop
+docker compose -f docker-compose.ec2.yml down
+
+# Remove containers and volumes (WARNING: deletes chat history, documents, and encrypted API keys)
+docker compose -f docker-compose.ec2.yml down -v
+```
+
+---
+
+## 13. Files in This Release
+
+| File | Purpose |
+|------|---------|
+| `docker-compose.ec2.yml` | EC2 compose — backend + frontend + optional Redis (no Ollama, no vLLM) |
+| `docker-compose.prod.yml` | Same as above, for general production use |
+| `Dockerfile.backend.prod` | Production FastAPI backend (non-root user) |
+| `Dockerfile.frontend.prod` | Production React + Nginx |
+| `nginx/prod.conf` | Production Nginx (security headers, rate limiting) |
+| `.env.production` | Production env template |
+| `PROD.README` | This file |

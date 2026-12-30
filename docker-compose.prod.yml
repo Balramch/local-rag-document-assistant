@@ -1,86 +1,31 @@
 
 # ============================================================================
-# Local RAG Assistant — PRODUCTION Docker Compose
+# Local RAG Assistant — PRODUCTION Docker Compose (NO Ollama, NO mandatory vLLM)
 #
-# Full production stack:
-#   vllm        - vLLM OpenAI-compatible LLM inference server (GPU required)
-#   backend     - FastAPI RAG API
-#   frontend    - React SPA served by Nginx (port 80)
-#   redis       - Redis for response caching (optional)
+# The LLM is provided by YOU, one of two ways:
 #
-# Prerequisites:
-#   - NVIDIA GPU with Docker NVIDIA runtime installed
-#   - Docker Compose v2
-#   - .env.production file with production secrets
+#   Option A — Self-hosted vLLM (or any OpenAI-compatible endpoint) running
+#              elsewhere. Set VLLM_BASE_URL in .env to point at it.
+#
+#   Option B — "Add Your Own Model" in the frontend UI. The user enters their
+#              own API key (OpenAI, Anthropic, Google, Groq, or custom) and it
+#              is stored encrypted per-user. No central LLM service needed.
+#
+# Services:
+#   backend  - FastAPI RAG API (port 8001)
+#   frontend - React SPA via Nginx (port 80)
+#   redis    - Optional response caching
 #
 # Usage:
 #   cp .env.production .env
 #   docker compose -f docker-compose.prod.yml up -d --build
-#
-# Services are accessible at:
-#   Frontend:  http://localhost (port 80)
-#   Backend:   http://localhost:8001 (direct, for admin/metrics)
 # ============================================================================
 
 services:
 
   # ----------------------------------------------------------
-  # vLLM — LLM Inference Server (GPU required)
-  # ----------------------------------------------------------
-  vllm:
-    image: vllm/vllm-openai:latest
-    container_name: local-rag-vllm
-    restart: unless-stopped
-    init: true
-
-    # NVIDIA GPU access
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
-
-    # Shared memory is important for vLLM
-    shm_size: 2gb
-
-    volumes:
-      - ./data:/data:ro
-      - hf_cache:/root/.cache/huggingface
-
-    environment:
-      - VLLM_MODEL=${VLLM_MODEL:-Qwen/Qwen3-8B}
-      - VLLM_PORT=8000
-      - HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}
-      - MAX_MODEL_LEN=${MAX_MODEL_LEN:-8192}
-      - MAX_NUM_SEQS=${MAX_NUM_SEQS:-32}
-      - GPU_MEMORY_UTILIZATION=${GPU_MEMORY_UTILIZATION:-0.90}
-      - TENSOR_PARALLEL_SIZE=${TENSOR_PARALLEL_SIZE:-1}
-
-    command: >
-      --model ${VLLM_MODEL:-Qwen/Qwen3-8B}
-      --host 0.0.0.0
-      --port 8000
-      --max-model-len ${MAX_MODEL_LEN:-8192}
-      --max-num-seqs ${MAX_NUM_SEQS:-32}
-      --gpu-memory-utilization ${GPU_MEMORY_UTILIZATION:-0.90}
-      --tensor-parallel-size ${TENSOR_PARALLEL_SIZE:-1}
-      --trust-remote-code
-      --dtype auto
-
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/v1/models"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 60s
-
-    networks:
-      - rag_network
-
-  # ----------------------------------------------------------
-  # Redis — Response Cache (optional, set ENABLE_RESPONSE_CACHE=true)
+  # Redis — Response Cache (optional)
+  # Set ENABLE_RESPONSE_CACHE=false in .env to disable.
   # ----------------------------------------------------------
   redis:
     image: redis:7-alpine
@@ -143,12 +88,13 @@ services:
       DATA_DIR: /data
       UPLOAD_DIR: /app/uploads
 
-      # vLLM backend (reachable via Docker service name)
-      VLLM_BASE_URL: http://vllm:8000
-      VLLM_MODEL: ${VLLM_MODEL:-Qwen/Qwen3-8B}
+      # LLM backend — point this at your self-hosted vLLM or leave empty
+      # if users will add their own model via the frontend UI.
+      VLLM_BASE_URL: ${VLLM_BASE_URL:-}
+      VLLM_MODEL: ${VLLM_MODEL:-}
       VLLM_API_KEY: ${VLLM_API_KEY:-dummy}
 
-      LLM_MODEL: ${VLLM_MODEL:-Qwen/Qwen3-8B}
+      LLM_MODEL: ${LLM_MODEL:-}
       LLM_CONTEXT_WINDOW: ${LLM_CONTEXT_WINDOW:-8192}
       MAX_OUTPUT_TOKENS: ${MAX_OUTPUT_TOKENS:-1500}
       TEMPERATURE: ${TEMPERATURE:-0}
@@ -170,18 +116,16 @@ services:
       SUMMARY_TRIGGER_MESSAGES: ${SUMMARY_TRIGGER_MESSAGES:-20}
       SESSION_LIFETIME_DAYS: ${SESSION_LIFETIME_DAYS:-7}
 
-      ENABLE_RESPONSE_CACHE: ${ENABLE_RESPONSE_CACHE:-true}
+      ENABLE_RESPONSE_CACHE: ${ENABLE_RESPONSE_CACHE:-false}
       RESPONSE_CACHE_TTL: ${RESPONSE_CACHE_TTL:-3600}
       REDIS_URL: redis://redis:6379/0
 
-      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in .env for production}
-      CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost,http://localhost}
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost}
 
       CHAT_HISTORY_DB_PATH: /app/chat_memory/chat_history.db
 
     depends_on:
-      vllm:
-        condition: service_healthy
       redis:
         condition: service_healthy
 
@@ -190,7 +134,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 120s
+      start_period: 60s
 
     deploy:
       resources:
@@ -213,7 +157,6 @@ services:
     restart: unless-stopped
     init: true
 
-    # Use the production nginx config (security headers, rate limiting, etc.)
     volumes:
       - ./nginx/prod.conf:/etc/nginx/conf.d/default.conf:ro
 
@@ -250,8 +193,6 @@ services:
 networks:
   rag_network:
     driver: bridge
-    ipam:
-      driver: default
 
 # ============================================================================
 # Persistent volumes
@@ -264,6 +205,4 @@ volumes:
   chat_memory_data:
     driver: local
   redis_data:
-    driver: local
-  hf_cache:
     driver: local
