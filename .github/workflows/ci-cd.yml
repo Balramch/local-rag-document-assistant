@@ -167,17 +167,21 @@ jobs:
 
       - name: Configure known hosts
         env:
-          EC2_KNOWN_HOSTS: ${{ vars.EC2_KNOWN_HOSTS }}
+          EC2_HOST: ${{ vars.EC2_HOST }}
+          EC2_KNOWN_HOSTS: ${{ secrets .EC2_KNOWN_HOSTS }}
         run: |
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
 
-          if [ -z "$EC2_KNOWN_HOSTS" ]; then
-            echo "ERROR: EC2_KNOWN_HOSTS variable is missing."
+          if [ -n "$EC2_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          elif [ -n "$EC2_HOST" ]; then
+            echo "EC2_KNOWN_HOSTS not set; scanning host key for $EC2_HOST..."
+            ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          else
+            echo "ERROR: Neither EC2_KNOWN_HOSTS nor EC2_HOST is set."
             exit 1
           fi
-
-          printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
 
           chmod 600 ~/.ssh/known_hosts
 
