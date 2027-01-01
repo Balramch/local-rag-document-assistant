@@ -49,7 +49,7 @@ def verify_password(password: str, stored_hash: str) -> bool:
             bytes.fromhex(salt_hex),
             int(iterations),
         )
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return False
 
     return hmac.compare_digest(actual_digest, expected_digest)
