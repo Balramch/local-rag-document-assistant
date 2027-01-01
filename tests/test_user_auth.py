@@ -6,8 +6,8 @@ import sqlite3
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.app.api.auth import router as auth_router
 from backend.app.api import chat as chat_api
+from backend.app.api.auth import router as auth_router
 from backend.app.api.chat import router as chat_router
 from backend.app.api.users import router as users_router
 from backend.app.chat_limits import CHAT_HISTORY_LIMIT_MESSAGE
@@ -41,6 +41,7 @@ def _client(memory: ChatMemory) -> TestClient:
     app.state.chat_memory = memory
     app.state.ingestion = _StubIngestion()
     app.state.rag_service = _StubRAGService()
+    app.state.response_cache = None
     app.state.secret_key = "test-secret-key"
     app.middleware("http")(authenticate_api_requests)
     app.include_router(auth_router)

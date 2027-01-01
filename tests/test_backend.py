@@ -19,7 +19,9 @@ Run live tests (requires uvicorn on :8001):
 from __future__ import annotations
 
 import json
-import os
+
+# Ensure project root is on sys.path
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -27,14 +29,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-# Ensure project root is on sys.path
-import sys
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from backend.app.main import app  # noqa: E402
-from backend.app import main as main_module  # noqa: E402
-from backend.app.memory import ChatMemory  # noqa: E402
+from backend.app import main as main_module
+from backend.app.main import app
+from backend.app.memory import ChatMemory
 
 BASE_URL = "http://127.0.0.1:8001"
 
@@ -67,7 +66,7 @@ def authenticated_client(monkeypatch, tmp_path):
     monkeypatch.setattr(
         main_module,
         "ChatMemory",
-        lambda: ChatMemory(tmp_path / "chat_history.db"),
+        lambda db_path=None: ChatMemory(tmp_path / "chat_history.db"),
     )
     with TestClient(app) as client:
         setup = client.post(
@@ -94,7 +93,7 @@ class TestHealth:
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "healthy"
-        assert "vllm" in data
+        assert "llm_backend" in data
         assert "chromadb" in data
         assert "chat_memory" in data
 

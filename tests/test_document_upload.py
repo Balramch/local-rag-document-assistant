@@ -16,7 +16,7 @@ class FakeIngestion:
     def list_documents(self):
         return self.documents
 
-    def index_document(self, file_path, document_id, origin, folder_id):
+    def index_document(self, file_path, document_id, origin, folder_id, progress_callback=None):
         self.folder_id = folder_id
         self.indexed_files.append(Path(file_path).name)
         return {

@@ -8,6 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from backend.app.memory import ChatMemory
 from backend.app.security import (
     create_auth_token,
+    current_user,
     hash_auth_token,
     hash_password,
     verify_password,
@@ -80,23 +81,6 @@ def validate_password(password: str) -> None:
             status_code=400,
             detail=f"Password must be at least {PASSWORD_MIN_LENGTH} characters.",
         )
-
-
-def current_user(request: Request) -> dict:
-    user = getattr(request.state, "current_user", None)
-    if user is None:
-        raise HTTPException(status_code=401, detail="Authentication required.")
-    return user
-
-
-def require_admin(request: Request) -> dict:
-    user = current_user(request)
-    if user["role"] != "admin":
-        raise HTTPException(
-            status_code=403,
-            detail="Administrator permission is required.",
-        )
-    return user
 
 
 async def _issue_token(memory, user: dict) -> str:

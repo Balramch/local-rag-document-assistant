@@ -43,7 +43,7 @@ CUSTOM_MODEL_PREFIX = "custom:"
 
 def _get_response_cache(app_request: Request) -> ResponseCache | None:
     """Return the in-memory response cache, or None if disabled."""
-    return app_request.app.state.response_cache
+    return getattr(app_request.app.state, "response_cache", None)
 
 
 def _build_cache_key_payload(

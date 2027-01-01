@@ -8,7 +8,6 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from backend.app.api.auth import require_admin
 from backend.app.api.auth import router as auth_router
 from backend.app.api.cache import router as cache_router
 from backend.app.api.chat import router as chat_router
@@ -25,7 +24,7 @@ from backend.app.metrics import (
     _histogram,
     prometheus_output,
 )
-from backend.app.security import hash_auth_token
+from backend.app.security import hash_auth_token, require_admin
 from backend.app.services.rag_service import RAGService
 from config import config
 from config import reload as config_reload

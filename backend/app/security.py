@@ -3,6 +3,7 @@ import hmac
 import secrets
 
 from cryptography.fernet import Fernet
+from fastapi import HTTPException, Request
 
 PASSWORD_ITERATIONS = 600_000
 
@@ -48,7 +49,7 @@ def verify_password(password: str, stored_hash: str) -> bool:
             bytes.fromhex(salt_hex),
             int(iterations),
         )
-    except ValueError, TypeError:
+    except (ValueError, TypeError):
         return False
 
     return hmac.compare_digest(actual_digest, expected_digest)
@@ -60,3 +61,22 @@ def create_auth_token() -> str:
 
 def hash_auth_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def current_user(request: Request) -> dict:
+    """Return the authenticated user stored on the request, or raise 401."""
+    user = getattr(request.state, "current_user", None)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    return user
+
+
+def require_admin(request: Request) -> dict:
+    """Require an admin user; return the user dict or raise 403."""
+    user = current_user(request)
+    if user["role"] != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Administrator permission is required.",
+        )
+    return user

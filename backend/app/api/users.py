@@ -8,10 +8,9 @@ from backend.app.api.auth import (
     _get_memory,
     normalize_email,
     normalize_name,
-    require_admin,
     validate_password,
 )
-from backend.app.security import hash_password
+from backend.app.security import hash_password, require_admin
 
 router = APIRouter(prefix="/api/users", tags=["User management"])
 
