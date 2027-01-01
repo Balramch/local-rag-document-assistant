@@ -17,7 +17,7 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  DEPLOY_DIR: /opt/local-rag
+  DEPLOY_DIR: /opt/local-rag-document-assistant
   COMPOSE_FILE: docker-compose.ec2.yml
 
 jobs:
