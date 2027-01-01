@@ -17,13 +17,15 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  DEPLOY_DIR: /opt/local-rag
-  COMPOSE_FILE: docker-compose.ec2.yml
+  DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/opt/local-rag' }}
+  COMPOSE_FILE: ${{ vars.COMPOSE_FILE || 'docker-compose.ec2.yml' }}
 
 jobs:
+
   # =========================================================
   # 1. CONTINUOUS INTEGRATION
   # =========================================================
+
   ci:
     name: Lint, Format and Test
     runs-on: ubuntu-latest
@@ -43,7 +45,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      - name: Install ruff
+      - name: Install Ruff
         run: uv pip install ruff
 
       - name: Ruff lint
@@ -61,9 +63,11 @@ jobs:
       - name: Check whitespace
         run: git diff --check
 
+
   # =========================================================
   # 2. BUILD AND PUSH IMAGES TO GHCR
   # =========================================================
+
   build:
     name: Build and Publish Docker Images
     runs-on: ubuntu-latest
@@ -104,8 +108,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # ---------------- BACKEND ----------------
-
+      # Backend image
       - name: Build and push backend
         uses: docker/build-push-action@v6
         with:
@@ -118,8 +121,7 @@ jobs:
           cache-from: type=gha,scope=local-rag-backend
           cache-to: type=gha,mode=max,scope=local-rag-backend
 
-      # ---------------- FRONTEND ----------------
-
+      # Frontend image
       - name: Build and push frontend
         uses: docker/build-push-action@v6
         with:
@@ -134,9 +136,11 @@ jobs:
           cache-from: type=gha,scope=local-rag-frontend
           cache-to: type=gha,mode=max,scope=local-rag-frontend
 
+
   # =========================================================
   # 3. CONTINUOUS DEPLOYMENT TO EC2
   # =========================================================
+
   deploy:
     name: Deploy to EC2 Production
     runs-on: ubuntu-latest
@@ -145,48 +149,121 @@ jobs:
     environment:
       name: production
 
+    permissions:
+      contents: read
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configure SSH
+      # -----------------------------------------------------
+      # SSH CONFIGURATION
+      # -----------------------------------------------------
+
+      - name: Configure SSH agent
         uses: webfactory/ssh-agent@v0.9.0
         with:
           ssh-private-key: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
 
       - name: Configure known hosts
         env:
-          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+          EC2_KNOWN_HOSTS: ${{ vars.EC2_KNOWN_HOSTS }}
         run: |
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
-          printf '%s\n' "$EC2_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+
+          if [ -z "$EC2_KNOWN_HOSTS" ]; then
+            echo "ERROR: EC2_KNOWN_HOSTS variable is missing."
+            exit 1
+          fi
+
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
           chmod 600 ~/.ssh/known_hosts
+
+      # -----------------------------------------------------
+      # SSH CONNECTIVITY
+      # -----------------------------------------------------
+
+      - name: Test EC2 SSH connection
+        env:
+          EC2_HOST: ${{ vars.EC2_HOST }}
+          EC2_USER: ${{ vars.EC2_USER }}
+        run: |
+          set -euo pipefail
+
+          echo "Testing EC2 SSH connection..."
+
+          ssh -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=15 \
+              "$EC2_USER@$EC2_HOST" \
+              "whoami && hostname && docker --version"
+
+          echo "SSH connection successful."
+
+      # -----------------------------------------------------
+      # PREPARE DEPLOYMENT DIRECTORY
+      # -----------------------------------------------------
+
+      - name: Prepare EC2 deployment directory
+        env:
+          EC2_HOST: ${{ vars.EC2_HOST }}
+          EC2_USER: ${{ vars.EC2_USER }}
+        run: |
+          set -euo pipefail
+
+          ssh "$EC2_USER@$EC2_HOST" \
+            "sudo mkdir -p '$DEPLOY_DIR' &&
+             sudo chown '$EC2_USER:$EC2_USER' '$DEPLOY_DIR'"
+
+      # -----------------------------------------------------
+      # COPY DOCKER COMPOSE FILE
+      # -----------------------------------------------------
 
       - name: Copy production Compose file
         env:
           EC2_HOST: ${{ vars.EC2_HOST }}
           EC2_USER: ${{ vars.EC2_USER }}
         run: |
-          ssh "$EC2_USER@$EC2_HOST" \
-            "sudo mkdir -p '$DEPLOY_DIR' &&
-             sudo chown '$EC2_USER:$EC2_USER' '$DEPLOY_DIR'"
+          set -euo pipefail
+
+          test -f "$COMPOSE_FILE"
 
           scp "$COMPOSE_FILE" \
-            "$EC2_USER@$EC2_HOST:$DEPLOY_DIR/docker-compose.ec2.yml"
+            "$EC2_USER@$EC2_HOST:$DEPLOY_DIR/$COMPOSE_FILE"
+
+          echo "Compose file copied successfully."
+
+      # -----------------------------------------------------
+      # GHCR AUTHENTICATION ON EC2
+      # -----------------------------------------------------
 
       - name: Login to GHCR on EC2
         env:
           EC2_HOST: ${{ vars.EC2_HOST }}
           EC2_USER: ${{ vars.EC2_USER }}
           GHCR_USERNAME: ${{ vars.GHCR_USERNAME }}
-          GHCR_TOKEN: ${{ vars.GHCR_TOKEN }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
         run: |
-          printf '%s' "$GHCR_TOKEN" |
+          set -euo pipefail
+
+          if [ -z "$GHCR_READ_TOKEN" ]; then
+            echo "ERROR: GHCR_READ_TOKEN is missing."
+            exit 1
+          fi
+
+          printf '%s' "$GHCR_READ_TOKEN" |
             ssh "$EC2_USER@$EC2_HOST" \
               "docker login ghcr.io \
                 --username '$GHCR_USERNAME' \
                 --password-stdin"
+
+          echo "GHCR authentication successful."
+
+      # -----------------------------------------------------
+      # DEPLOY APPLICATION
+      # -----------------------------------------------------
 
       - name: Deploy application
         env:
@@ -196,8 +273,15 @@ jobs:
           IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
         shell: bash
         run: |
+          set -euo pipefail
+
           ssh "$EC2_USER@$EC2_HOST" \
-            "IMAGE_OWNER='$IMAGE_OWNER' IMAGE_TAG='$IMAGE_TAG' DEPLOY_DIR='$DEPLOY_DIR' bash -s" <<'REMOTE'
+            "IMAGE_OWNER='$IMAGE_OWNER' \
+             IMAGE_TAG='$IMAGE_TAG' \
+             DEPLOY_DIR='$DEPLOY_DIR' \
+             COMPOSE_FILE='$COMPOSE_FILE' \
+             bash -s" <<'REMOTE'
+
           set -Eeuo pipefail
 
           cd "$DEPLOY_DIR"
@@ -205,67 +289,101 @@ jobs:
           export BACKEND_IMAGE="ghcr.io/${IMAGE_OWNER}/local-rag-backend"
           export FRONTEND_IMAGE="ghcr.io/${IMAGE_OWNER}/local-rag-frontend"
 
-          COMPOSE="docker compose -f docker-compose.ec2.yml"
+          COMPOSE="docker compose -f $COMPOSE_FILE"
 
-          echo "Validating deployment configuration..."
+          echo "================================="
+          echo "Validating deployment configuration"
+          echo "================================="
+
           $COMPOSE config --quiet
 
           echo "Pulling application images..."
+
           $COMPOSE pull backend frontend
 
           echo "Starting production services..."
+
           $COMPOSE up -d --remove-orphans
+
+          # Backend health check
 
           echo "Waiting for backend health..."
 
           BACKEND_HEALTHY=false
 
           for attempt in $(seq 1 18); do
+
             if curl --fail --silent \
               http://127.0.0.1:8001/health >/dev/null; then
+
               BACKEND_HEALTHY=true
               break
+
             fi
 
             echo "Backend not ready: attempt ${attempt}/18"
             sleep 10
+
           done
 
           if [ "$BACKEND_HEALTHY" != "true" ]; then
+
             echo "Backend health check failed."
 
             $COMPOSE ps
             $COMPOSE logs --tail=100 backend
 
             exit 1
+
           fi
+
+          echo "Backend is healthy."
+
+          # Frontend health check
 
           echo "Checking frontend..."
 
           FRONTEND_HEALTHY=false
 
           for attempt in $(seq 1 6); do
+
             if curl --fail --silent \
               http://127.0.0.1:80/ >/dev/null; then
+
               FRONTEND_HEALTHY=true
               break
+
             fi
 
             echo "Frontend not ready: attempt ${attempt}/6"
             sleep 5
+
           done
 
           if [ "$FRONTEND_HEALTHY" != "true" ]; then
+
             echo "Frontend health check failed."
+
             $COMPOSE ps
             $COMPOSE logs --tail=100 frontend
+
             exit 1
+
           fi
 
+          echo "Frontend is healthy."
+
+          echo "================================="
           echo "Production deployment successful!"
+          echo "================================="
 
           $COMPOSE ps
+
           REMOTE
+
+      # -----------------------------------------------------
+      # DEPLOYMENT SUMMARY
+      # -----------------------------------------------------
 
       - name: Deployment summary
         if: success()
@@ -273,8 +391,10 @@ jobs:
           {
             echo "## Local RAG deployment successful"
             echo ""
-            echo "- Backend image: GHCR"
-            echo "- Frontend image: GHCR"
+            echo "- Registry: GHCR"
+            echo "- Backend: local-rag-backend"
+            echo "- Frontend: local-rag-frontend"
             echo "- Commit: \`${{ needs.build.outputs.image_tag }}\`"
-            echo "- Target: EC2 production"
+            echo "- Environment: production"
+            echo "- Target: EC2"
           } >> "$GITHUB_STEP_SUMMARY"
