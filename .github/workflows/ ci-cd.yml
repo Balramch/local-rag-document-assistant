@@ -43,6 +43,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
+      - name: Install ruff
+        run: uv pip install ruff
+
       - name: Ruff lint
         run: uv run ruff check src/ backend/ scripts/ config.py
 
