@@ -165,8 +165,8 @@ jobs:
 
       - name: Copy production Compose file
         env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_HOST: ${{ vars.EC2_HOST }}
+          EC2_USER: ${{ vars.EC2_USER }}
         run: |
           ssh "$EC2_USER@$EC2_HOST" \
             "sudo mkdir -p '$DEPLOY_DIR' &&
@@ -177,10 +177,10 @@ jobs:
 
       - name: Login to GHCR on EC2
         env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USER: ${{ secrets.EC2_USER }}
-          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
-          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+          EC2_HOST: ${{ vars.EC2_HOST }}
+          EC2_USER: ${{ vars.EC2_USER }}
+          GHCR_USERNAME: ${{ vars.GHCR_USERNAME }}
+          GHCR_TOKEN: ${{ vars.GHCR_TOKEN }}
         run: |
           printf '%s' "$GHCR_TOKEN" |
             ssh "$EC2_USER@$EC2_HOST" \
@@ -190,8 +190,8 @@ jobs:
 
       - name: Deploy application
         env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_HOST: ${{ vars.EC2_HOST }}
+          EC2_USER: ${{ vars.EC2_USER }}
           IMAGE_OWNER: ${{ needs.build.outputs.image_owner }}
           IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
         shell: bash
