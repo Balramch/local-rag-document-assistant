@@ -217,6 +217,64 @@ jobs:
           echo "EC2 deployment directory is ready."
 
       # -----------------------------------------------------
+      # PREPARE .ENV FOR EC2 DEPLOYMENT
+      # -----------------------------------------------------
+
+      - name: Create .env for EC2 deployment
+        env:
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$SECRET_KEY" ]; then
+            echo "ERROR: SECRET_KEY secret is missing."
+            exit 1
+          fi
+
+          # .env is gitignored so it is not present after checkout.
+          # Create it locally in CI from the repo defaults + SECRET_KEY secret.
+          printf '%s\n' \
+            "ENVIRONMENT=production" \
+            "LOG_LEVEL=info" \
+            "HOST=0.0.0.0" \
+            "PORT=8001" \
+            "WORKERS=1" \
+            "VITE_API_BASE_URL=/api" \
+            "VLLM_BASE_URL=" \
+            "VLLM_MODEL=" \
+            "VLLM_API_KEY=dummy" \
+            "LLM_MODEL=" \
+            "LLM_CONTEXT_WINDOW=8192" \
+            "MAX_OUTPUT_TOKENS=1500" \
+            "TEMPERATURE=0" \
+            "EMBEDDING_MODEL=BAAI/bge-m3" \
+            "EMBEDDING_NORMALIZE=true" \
+            "RERANKER_MODEL=cross-encoder/mmarco-mMiniLMv2-L12-H384-v1" \
+            "RETRIEVAL_TOP_K=8" \
+            "MAX_RETRIEVAL_CHUNKS=4" \
+            "MAX_RETRIEVAL_TOKENS=3500" \
+            "MIN_RELEVANCE_SCORE=0.20" \
+            "MMR_FETCH_K=20" \
+            "MMR_LAMBDA=0.5" \
+            "MAX_HISTORY_MESSAGES=15" \
+            "MAX_HISTORY_TOKENS=2000" \
+            "ENABLE_CONVERSATION_SUMMARY=true" \
+            "SUMMARY_TRIGGER_MESSAGES=20" \
+            "SESSION_LIFETIME_DAYS=7" \
+            "PASSWORD_ITERATIONS=600000" \
+            "CHROMA_DIR=/chroma_db" \
+            "DATA_DIR=/data" \
+            "UPLOAD_DIR=/app/uploads" \
+            "REDIS_URL=redis://redis:6379/0" \
+            "ENABLE_RESPONSE_CACHE=true" \
+            "RESPONSE_CACHE_TTL=3600" \
+            "SECRET_KEY=$SECRET_KEY" \
+            "CORS_ORIGINS=https://localhost" \
+            > .env
+
+          echo ".env created for deployment."
+
+      # -----------------------------------------------------
       # COPY DOCKER COMPOSE FILE
       # -----------------------------------------------------
 
