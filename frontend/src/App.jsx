@@ -875,6 +875,12 @@ function App() {
 
         setAvailableModels(data.models);
 
+        // Empty models list is expected when no central LLM backend is
+        // configured — users can add their own model via the UI.
+        if (data.models.length === 0) {
+          setModelsError("");
+        }
+
         const modelNames = data.models.map((model) => model.name);
 
         setSelectedModel((current) => {
@@ -1746,7 +1752,7 @@ function App() {
             </div>
           </div>
 
-          {/* Ollama Model Selector */}
+          {/* Model Selector */}
           {!userPage && (
             <div className="model-selector-wrapper">
               <div className="model-indicator">
@@ -1754,7 +1760,8 @@ function App() {
                   className={`status-dot ${
                     selectedModel.startsWith("custom:")
                       ? "custom"
-                      : modelsError
+                      : availableModels.length === 0 &&
+                        (llmConfig.configs || []).length === 0
                         ? "offline"
                         : ""
                   }`}
@@ -1803,7 +1810,7 @@ function App() {
                 {modelsLoading
                   ? "Discovering models..."
                   : modelsError && (llmConfig.configs || []).length === 0
-                    ? "Ollama unavailable"
+                    ? "No models available — add your own"
                     : `${availableModels.length + (llmConfig.configs || []).length} models available`}
               </span>
             </div>
@@ -1978,7 +1985,7 @@ function App() {
           {/* Error Messages */}
           {modelsError && (
             <div className="api-error">
-              Ollama model discovery: {modelsError}
+              {modelsError}
             </div>
           )}
           {/* Messages */}

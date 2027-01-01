@@ -112,7 +112,14 @@ def get_available_models():
 
     Queries Ollama (/api/tags) when ENVIRONMENT=local,
     or vLLM (/v1/models) when ENVIRONMENT=staging/production.
+
+    Returns an empty list when no LLM backend is configured
+    (users can add their own model via the frontend UI).
     """
+
+    # No LLM backend configured — users add their own model via the UI.
+    if not config.vllm_base_url and not config.use_ollama:
+        return {"total": 0, "models": []}
 
     if config.use_ollama:
         models = _fetch_ollama_models()

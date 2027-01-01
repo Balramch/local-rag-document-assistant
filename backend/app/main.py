@@ -13,6 +13,7 @@ from src.rag import RAGApplication
 from config import config, reload as config_reload
 
 from backend.app.api.auth import router as auth_router, require_admin
+from backend.app.api.cache import router as cache_router
 from backend.app.api.chat import router as chat_router
 from backend.app.api.llm_config import router as llm_config_router
 from backend.app.api.models import router as models_router
@@ -20,6 +21,7 @@ from backend.app.api.documents import router as documents_router
 from backend.app.api.users import router as users_router
 from backend.app.services.rag_service import RAGService
 from backend.app.memory import ChatMemory
+from backend.app.cache import ResponseCache
 from backend.app.security import hash_auth_token
 from backend.app.metrics import (
     HTTP_REQUESTS_TOTAL,
@@ -55,6 +57,17 @@ async def lifespan(app: FastAPI):
         db_path=os.getenv("CHAT_HISTORY_DB_PATH")
     )
     app.state.chat_memory = chat_memory
+
+    # In-memory response cache (replaces Redis for local/single-instance use).
+    # Disabled when ENABLE_RESPONSE_CACHE != "true".
+    response_cache = ResponseCache(
+        ttl_seconds=int(os.getenv("RESPONSE_CACHE_TTL", "3600")),
+    ) if os.getenv("ENABLE_RESPONSE_CACHE", "false").lower() == "true" else None
+    app.state.response_cache = response_cache
+    if response_cache is not None:
+        print(f"[STARTUP] In-memory response cache enabled (TTL={response_cache.ttl_seconds}s).")
+    else:
+        print("[STARTUP] In-memory response cache disabled.")
 
     # Store secret key for LLM config encryption
     app.state.secret_key = os.getenv("SECRET_KEY", "default-secret-change-me-in-production")
@@ -177,6 +190,7 @@ async def track_request_metrics(request: Request, call_next):
 app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(chat_router)
+app.include_router(cache_router)
 app.include_router(models_router)
 app.include_router(documents_router)
 app.include_router(llm_config_router)

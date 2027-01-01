@@ -28,6 +28,7 @@ from backend.app.schemas.chat import (
     SessionWithMessages,
 )
 from backend.app.services.evaluation_service import evaluate_message
+from backend.app.cache import ResponseCache
 from src.ragas_judge import (
     compute_cache_key as compute_cache_key_func,
     judge_context_precision,
@@ -40,6 +41,33 @@ router = APIRouter(prefix="/api", tags=["Chat"])
 chat_history = {}  # Kept for backward compatibility during transition
 logger = logging.getLogger(__name__)
 CUSTOM_MODEL_PREFIX = "custom:"
+
+
+def _get_response_cache(app_request: Request) -> ResponseCache | None:
+    """Return the in-memory response cache, or None if disabled."""
+    return app_request.app.state.response_cache
+
+
+def _build_cache_key_payload(
+    *,
+    message: str,
+    source: str | None,
+    source_ids: list[str] | None,
+    search_mode: str,
+    agent_mode: bool,
+    document_language: str | None,
+    user_llm_config: dict | None,
+) -> dict:
+    """Build a deterministic cache key payload from all params that affect the answer."""
+    return {
+        "message": message,
+        "source": source,
+        "source_ids": sorted(source_ids or []),
+        "search_mode": search_mode,
+        "agent_mode": agent_mode,
+        "document_language": document_language,
+        "llm_config": user_llm_config,
+    }
 
 
 def _sse_data_event(data: str) -> str:
@@ -258,6 +286,21 @@ async def _sse_event_stream(
             app_request.app.state.secret_key,
         )
 
+        # --- In-memory response cache (replaces Redis) ---
+        cache = _get_response_cache(app_request)
+        cache_payload = _build_cache_key_payload(
+            message=request.message,
+            source=request.source,
+            source_ids=source_ids,
+            search_mode=request.search_mode,
+            agent_mode=request.agent_mode,
+            document_language=request.document_language,
+            user_llm_config=user_llm_config,
+        )
+        cached = None
+        if cache is not None:
+            cached = cache.get(cache_payload)
+
         # Notify the UI that generation has started.
         yield _sse_event_event(
             "started",
@@ -268,46 +311,72 @@ async def _sse_event_stream(
             },
         )
 
-        async for token, sources, trace, latency_info in rag_service.ask_stream(
-            question=request.message,
-            source=request.source,
-            source_ids=source_ids,
-            search_mode=request.search_mode,
-            agent_mode=request.agent_mode,
-            document_language=request.document_language,
-            app=app_request.app,
-            user_llm_config=user_llm_config,
-        ):
-
-            if latency_info is not None:
-                final_latency = latency_info
-                # A usage-metadata chunk can still carry a final content token
-                # (e.g. the last chunk from a streaming LLM provider). Only
-                # skip the chunk when there is no token to deliver; otherwise
-                # the final token would be silently dropped from the streamed
-                # answer and from the persisted chat history.
-                if not token:
-                    continue
-
-            # Emit sources once when the first token arrives so the UI can
-            # show retrieved documents before the answer streams in.
-            if sources and not sources_emitted:
-                final_sources = sources
-                final_trace = trace
-                sources_emitted = True
+        if cached is not None:
+            # Cache hit: stream the stored answer without calling the LLM.
+            answer, sources, latency_info = cached
+            full_answer = answer
+            final_sources = sources
+            final_trace = []
+            final_latency = latency_info
+            if sources:
                 yield _sse_event_event(
                     "sources",
                     {
                         "sources": sources,
-                        "trace": trace,
+                        "trace": [],
                     },
                 )
+            # Stream the cached answer word-by-word so the UI behaves
+            # identically to a fresh generation.
+            words = answer.split()
+            for i, word in enumerate(words):
+                token = word + (" " if i < len(words) - 1 else "")
+                yield _sse_data_event(token)
+        else:
+            async for token, sources, trace, latency_info in rag_service.ask_stream(
+                question=request.message,
+                source=request.source,
+                source_ids=source_ids,
+                search_mode=request.search_mode,
+                agent_mode=request.agent_mode,
+                document_language=request.document_language,
+                app=app_request.app,
+                user_llm_config=user_llm_config,
+            ):
 
-            full_answer += token
-            final_sources = sources
-            final_trace = trace
+                if latency_info is not None:
+                    final_latency = latency_info
+                    # A usage-metadata chunk can still carry a final content token
+                    # (e.g. the last chunk from a streaming LLM provider). Only
+                    # skip the chunk when there is no token to deliver; otherwise
+                    # the final token would be silently dropped from the streamed
+                    # answer and from the persisted chat history.
+                    if not token:
+                        continue
 
-            yield _sse_data_event(token)
+                # Emit sources once when the first token arrives so the UI can
+                # show retrieved documents before the answer streams in.
+                if sources and not sources_emitted:
+                    final_sources = sources
+                    final_trace = trace
+                    sources_emitted = True
+                    yield _sse_event_event(
+                        "sources",
+                        {
+                            "sources": sources,
+                            "trace": trace,
+                        },
+                    )
+
+                full_answer += token
+                final_sources = sources
+                final_trace = trace
+
+                yield _sse_data_event(token)
+
+            # Store the freshly generated response in the in-memory cache.
+            if cache is not None:
+                cache.set(cache_payload, full_answer, final_sources, final_latency)
 
     except Exception as error:
         logger.exception("Chat stream generation failed")
@@ -606,8 +675,10 @@ async def chat(request: ChatRequest, app_request: Request):
             app_request.app.state.secret_key,
         )
 
-        answer, sources, latency_info = rag_service.ask(
-            question=request.message,
+        # --- In-memory response cache (replaces Redis) ---
+        cache = _get_response_cache(app_request)
+        cache_payload = _build_cache_key_payload(
+            message=request.message,
             source=request.source,
             source_ids=source_ids,
             search_mode=request.search_mode,
@@ -615,6 +686,24 @@ async def chat(request: ChatRequest, app_request: Request):
             document_language=request.document_language,
             user_llm_config=user_llm_config,
         )
+        cached = None
+        if cache is not None:
+            cached = cache.get(cache_payload)
+
+        if cached is not None:
+            answer, sources, latency_info = cached
+        else:
+            answer, sources, latency_info = rag_service.ask(
+                question=request.message,
+                source=request.source,
+                source_ids=source_ids,
+                search_mode=request.search_mode,
+                agent_mode=request.agent_mode,
+                document_language=request.document_language,
+                user_llm_config=user_llm_config,
+            )
+            if cache is not None:
+                cache.set(cache_payload, answer, sources, latency_info)
     except Exception as error:
         raise HTTPException(
             status_code=500,

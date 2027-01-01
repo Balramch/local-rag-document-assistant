@@ -1,21 +1,145 @@
-name: Deploy to AWS EC2
+name: Production CI/CD
+
+# ---------------------------------------------------------------------------
+# Local RAG Assistant — Production CI/CD
+#
+# Stack deployed to production: backend + frontend + optional Redis.
+#
+# ⚠️  NO Ollama. NO vLLM service. NO GPU workers.
+#     The LLM is provided by YOU:
+#       • Option A: self-hosted vLLM (or any OpenAI-compatible endpoint) —
+#         set PROD_VLLM_BASE_URL (GitHub Secret) to point at it.
+#       • Option B: users add their own model/API key via the frontend UI.
+#         No central LLM container is built, pushed, or deployed by this pipeline.
+#
+# Triggers:
+#   • push to main        → test, build, push, auto-deploy to production
+#   • release published   → build, push (tagged), auto-deploy to production
+#   • workflow_dispatch   → manual deploy of any branch/tag/SHA
+#
+# Required GitHub Secrets (Settings → Secrets and variables → Actions):
+#   PROD_HOST            Production server hostname / IP
+#   PROD_USER            SSH user on the production server (e.g. ubuntu)
+#   PROD_SSH_KEY         SSH private key used to connect to the server
+#   PROD_SECRET_KEY      App secret key (encrypts user API keys, sessions)
+#   PROD_CORS_ORIGINS    Allowed CORS origins (e.g. https://rag.yourdomain.com)
+#   PROD_VLLM_BASE_URL   (Optional) Self-hosted vLLM / OpenAI-compatible URL
+#   PROD_VLLM_MODEL      (Optional) Model name for self-hosted endpoint
+#   PROD_VLLM_API_KEY    (Optional) API key for self-hosted endpoint
+#   PROD_LLM_MODEL       (Optional) Fallback LLM model name
+#
+# The server must have Docker + Docker Compose v2 installed
+# (see PROD.README / deploy scripts for EC2 setup).
+# ---------------------------------------------------------------------------
 
 on:
   push:
-    branches: [main]
+    branches: ["main"]
+  release:
+    types: ["published"]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag, or SHA to deploy"
+        required: false
+        default: "main"
 
 env:
+  REGISTRY: ghcr.io
+  OWNER: ${{ github.repository_owner }}
+  BACKEND_IMAGE: ${{ env.REGISTRY }}/${{ env.OWNER }}/local-rag-backend
+  FRONTEND_IMAGE: ${{ env.REGISTRY }}/${{ env.OWNER }}/local-rag-frontend
   COMPOSE_FILE: docker-compose.prod.yml
-  REGISTRY: ${{ secrets.REGISTRY }}  # e.g. 123456789012.dkr.ecr.us-east-1.amazonaws.com
-  APP_NAME: local-rag-assistant
+  OVERRIDE_FILE: docker-compose.prod.ci.yml
+  DEPLOY_DIR: /opt/local-rag
+  HEALTH_RETRIES: "30"
+  HEALTH_INTERVAL: "10"
+
+# Prevent two deployments running at the same time; do NOT cancel an
+# in-progress deployment (it may be mid-rollback).
+concurrency:
+  group: production-cd
+  cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy to EC2
+  # -------------------------------------------------------------------------
+  # 1. Lint + unit tests
+  # -------------------------------------------------------------------------
+  lint-and-test:
+    name: Lint & unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Sync dependencies (lockfile)
+        run: uv sync --frozen
+
+      - name: Install pytest and ruff
+        run: uv pip install pytest ruff
+
+      - name: Run ruff linter
+        run: uv run ruff check src/ backend/ scripts/ config.py
+
+      - name: Run unit tests
+        run: uv run pytest tests/ -v --tb=short
+
+  # -------------------------------------------------------------------------
+  # 2. CI evaluation — retrieval metrics only (no LLM required)
+  #
+  # Since users bring their own LLM, CI cannot depend on a central LLM.
+  # Retrieval evaluation uses the local embedding model only, so it runs
+  # without vLLM/Ollama and without any external API key.
+  # -------------------------------------------------------------------------
+  ci-evaluation:
+    name: CI evaluation (retrieval)
+    needs: lint-and-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Sync dependencies (lockfile)
+        run: uv sync --frozen
+
+      - name: Run CI evaluation (retrieval-only, no LLM)
+        run: uv run python scripts/eval_ci.py --retrieval-only --max-questions 3
+
+  # -------------------------------------------------------------------------
+  # 3. Build & push production images to GHCR
+  #
+  # Only backend and frontend images are built/pushed. No Ollama, no vLLM.
+  # -------------------------------------------------------------------------
+  build-and-push:
+    name: Build & push images
+    needs: [lint-and-test, ci-evaluation]
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: production
+    # Deploy only on main pushes, releases, or manual dispatch
+    if: >
+      github.ref == 'refs/heads/main' ||
+      github.event_name == 'release' ||
+      github.event_name == 'workflow_dispatch'
 
     steps:
       - name: Checkout repository
@@ -24,110 +148,304 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Log in to Amazon ECR
-        if: ${{ secrets.AWS_ACCESS_KEY_ID && secrets.AWS_SECRET_ACCESS_KEY }}
-        uses: aws-actions/amazon-ecr-login@v2
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ env.OWNER }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push backend image
-        if: ${{ secrets.AWS_ACCESS_KEY_ID && secrets.AWS_SECRET_ACCESS_KEY }}
-        uses: docker/build-push-action@v5
+      - name: Determine deploy tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="sha-${{ github.sha }}"
+          fi
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "Deploy tag: $TAG"
+
+      - name: Build & push backend
+        uses: docker/build-push-action@v6
         with:
           context: .
-          file: Dockerfile.backend
+          file: Dockerfile.backend.prod
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.APP_NAME }}-backend:${{ github.sha }}
-            ${{ env.REGISTRY }}/${{ env.APP_NAME }}-backend:latest
+            ${{ env.BACKEND_IMAGE }}:${{ steps.tag.outputs.tag }}
+          cache-from: type=ghca
+          cache-to: type=ghca,mode=max
 
-      - name: Build and push frontend image
-        if: ${{ secrets.AWS_ACCESS_KEY_ID && secrets.AWS_SECRET_ACCESS_KEY }}
-        uses: docker/build-push-action@v5
+      - name: Build & push frontend
+        uses: docker/build-push-action@v6
         with:
           context: .
-          file: Dockerfile.frontend
+          file: Dockerfile.frontend.prod
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.APP_NAME }}-frontend:${{ github.sha }}
-            ${{ env.REGISTRY }}/${{ env.APP_NAME }}-frontend:latest
+            ${{ env.FRONTEND_IMAGE }}:${{ steps.tag.outputs.tag }}
+          cache-from: type=ghca
+          cache-to: type=ghca,mode=max
 
-      - name: Deploy to EC2 via SSH
-        env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USER: ${{ secrets.EC2_USER }}
-          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
-          COMPOSE_FILE: docker-compose.prod.yml
+  # -------------------------------------------------------------------------
+  # 4. Deploy to production
+  #
+  # SSHes to the production server, writes .env from secrets, pulls the
+  # freshly built images, and starts the stack with docker compose.
+  # Image tags are pinned via a CI override compose file so the running
+  # stack always matches exactly what was built and tested.
+  #
+  # If the post-deploy health check fails, the rollback job restores the
+  # previously deployed tag.
+  # -------------------------------------------------------------------------
+  deploy:
+    name: Deploy to production
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Determine deploy tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="sha-${{ github.sha }}"
+          fi
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+
+      - name: Set up SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PROD_SSH_KEY }}
+
+      - name: Copy compose/production files to server
         run: |
           set -e
 
-          # Write SSH key
-          echo "${EC2_SSH_KEY}" > /tmp/ec2_key
-          chmod 600 /tmp/ec2_key
+          REMOTE="${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}"
 
-          # Create .env on EC2 from secrets
-          ssh -o StrictHostKeyChecking=no -i /tmp/ec2_key "${EC2_USER}@${EC2_HOST}" << 'EOF'
-            set -e
-            cd /opt/local-rag || exit 1
+          ssh -o StrictHostKeyChecking=accept-new "$REMOTE" "mkdir -p /opt/local-rag"
 
-            # Write .env file
-            cat > .env << 'ENVEOF'
-ENVIRONMENT=production
-LOG_LEVEL=info
-HOST=0.0.0.0
-PORT=8001
-VLLM_BASE_URL=http://127.0.0.1:8000
-VLLM_MODEL=${VLLM_MODEL:-Qwen/Qwen3-8B}
-VLLM_API_KEY=dummy
-CHROMA_DIR=/data/chroma_db
-DATA_DIR=/data
-UPLOAD_DIR=/data/uploads
-CHAT_HISTORY_DB_PATH=/data/chat_memory/chat_history.db
-EMBEDDING_MODEL=${EMBEDDING_MODEL:-BAAI/bge-m3}
-EMBEDDING_NORMALIZE=true
-RERANKER_MODEL=${RERANKER_MODEL:-cross-encoder/mmarco-mMiniLMv2-L12-H384-v1}
-LLM_MODEL=${LLM_MODEL:-Qwen/Qwen3-8B}
-LLM_CONTEXT_WINDOW=${LLM_CONTEXT_WINDOW:-8192}
-MAX_OUTPUT_TOKENS=${MAX_OUTPUT_TOKENS:-1500}
-TEMPERATURE=${TEMPERATURE:-0}
-SECRET_KEY=${SECRET_KEY}
-CORS_ORIGINS=${CORS_ORIGINS}
-ENVEOF
+          scp -o StrictHostKeyChecking=accept-new \
+              docker-compose.prod.yml \
+              Dockerfile.backend.prod \
+              Dockerfile.frontend.prod \
+              nginx/prod.conf \
+              docker-entrypoint.sh \
+              "$REMOTE:/opt/local-rag/"
 
-            # Pull latest images if using ECR, otherwise rebuild locally
-            if [ -n "${REGISTRY}" ]; then
-              echo "${ECR_PASSWORD}" | docker login --username AWS --password-stdin "${REGISTRY}"
-              docker compose -f "${COMPOSE_FILE}" pull
-            fi
-
-            # Start stack
-            docker compose -f "${COMPOSE_FILE}" up -d
-
-            # Wait for backend to be healthy
-            for i in $(seq 1 30); do
-              if curl -sf http://127.0.0.1:8001/health > /dev/null 2>&1; then
-                echo "Backend is healthy"
-                break
-              fi
-              echo "Waiting for backend... (${i}/30)"
-              sleep 10
-            done
-
-            # Cleanup old images
-            docker image prune -f
-
-            echo "Deployment complete"
-          EOF
-
-          rm -f /tmp/ec2_key
-
-      - name: Notify deployment status
-        if: always()
+      - name: Deploy stack to production server
         run: |
-          echo "Deployment ${{ job.status }} for ${{ github.ref }}"
-        env:
-          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
-        run: |
-          if [ -n "${SLACK_WEBHOOK}" ]; then
-            curl -X POST -H 'Content-type: application/json' \
-              --data "{\"text\":\"Local RAG Assistant deployment ${{ job.status }} on ${{ github.ref_name }}\"}" \
-              "${SLACK_WEBHOOK}" || true
+          set -e
+
+          TAG="${{ steps.tag.outputs.tag }}"
+          REMOTE="${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}"
+
+          TAG="${TAG}" \
+          HEALTH_RETRIES="${HEALTH_RETRIES}" \
+          HEALTH_INTERVAL="${HEALTH_INTERVAL}" \
+          SECRET_KEY="${SECRET_KEY}" \
+          CORS_ORIGINS="${CORS_ORIGINS}" \
+          VLLM_BASE_URL="${VLLM_BASE_URL}" \
+          VLLM_MODEL="${VLLM_MODEL}" \
+          VLLM_API_KEY="${VLLM_API_KEY}" \
+          LLM_MODEL="${LLM_MODEL}" \
+          ssh -o StrictHostKeyChecking=accept-new "$REMOTE" "bash -s" <<'REMOTE_EOF'
+          set -e
+
+          DEPLOY_DIR="/opt/local-rag"
+          COMPOSE_FILE="docker-compose.prod.yml"
+          OVERRIDE_FILE="docker-compose.prod.ci.yml"
+          TAG_FILE=".deployed-tag"
+          PREV_TAG_FILE=".previous-deployed-tag"
+
+          mkdir -p "$DEPLOY_DIR"
+          cd "$DEPLOY_DIR"
+
+          # -----------------------------------------------------------------
+          # Write production environment from secrets.
+          # VLLM_* are intentionally left empty by default — users add their
+          # own LLM via the frontend UI, or point VLLM_BASE_URL at their own
+          # self-hosted endpoint if they run one.
+          # -----------------------------------------------------------------
+          cat > .env <<ENV_EOF
+          ENVIRONMENT=production
+          LOG_LEVEL=info
+          HOST=0.0.0.0
+          PORT=8001
+          WORKERS=1
+          VITE_API_BASE_URL=/api
+
+          # LLM — you bring your own model (no Ollama, no mandatory vLLM)
+          VLLM_BASE_URL=
+          VLLM_MODEL=
+          VLLM_API_KEY=dummy
+          LLM_MODEL=
+
+          LLM_CONTEXT_WINDOW=8192
+          MAX_OUTPUT_TOKENS=1500
+          TEMPERATURE=0
+
+          EMBEDDING_MODEL=BAAI/bge-m3
+          EMBEDDING_NORMALIZE=true
+          RERANKER_MODEL=cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
+
+          RETRIEVAL_TOP_K=8
+          MAX_RETRIEVAL_CHUNKS=4
+          MAX_RETRIEVAL_TOKENS=3500
+          MIN_RELEVANCE_SCORE=0.20
+          MMR_FETCH_K=20
+          MMR_LAMBDA=0.5
+
+          MAX_HISTORY_MESSAGES=15
+          MAX_HISTORY_TOKENS=2000
+          ENABLE_CONVERSATION_SUMMARY=true
+          SUMMARY_TRIGGER_MESSAGES=20
+          SESSION_LIFETIME_DAYS=7
+
+          ENABLE_RESPONSE_CACHE=false
+          REDIS_URL=redis://redis:6379/0
+          RESPONSE_CACHE_TTL=3600
+
+          CHROMA_DIR=/chroma_db
+          DATA_DIR=/data
+          UPLOAD_DIR=/app/uploads
+          CHAT_HISTORY_DB_PATH=/app/chat_memory/chat_history.db
+
+          SECRET_KEY=REPLACE_ME
+          CORS_ORIGINS=https://localhost
+          ENV_EOF
+
+          # -----------------------------------------------------------------
+          # Remember the tag currently deployed (if any) for rollback.
+          # -----------------------------------------------------------------
+          if [ -f "$TAG_FILE" ]; then
+            cp "$TAG_FILE" "$PREV_TAG_FILE"
           fi
+          echo "${TAG}" > "$TAG_FILE"
+
+          # -----------------------------------------------------------------
+          # CI override: pin running images to the exact tag built in CI.
+          # The base compose file uses `build:`, so this override replaces
+          # it with `image:` for the CI-deployed release.
+          # -----------------------------------------------------------------
+          cat > "$OVERRIDE_FILE" <<OVERRIDE_EOF
+          services:
+            backend:
+              image: IMAGE_PLACEHOLDER_BACKEND
+            frontend:
+              image: IMAGE_PLACEHOLDER_FRONTEND
+          OVERRIDE_EOF
+
+          # Fill in real values (escaped inside the heredoc above, so sed)
+          sed -i "s|IMAGE_PLACEHOLDER_BACKEND|ghcr.io/${{ env.OWNER }}/local-rag-backend:${TAG}|g" "$OVERRIDE_FILE"
+          sed -i "s|IMAGE_PLACEHOLDER_FRONTEND|ghcr.io/${{ env.OWNER }}/local-rag-frontend:${TAG}|g" "$OVERRIDE_FILE"
+          sed -i "s|REPLACE_ME|${SECRET_KEY}|g" .env
+          sed -i "s|https://localhost|${CORS_ORIGINS}|g" .env
+          sed -i "s|^VLLM_BASE_URL=.*|VLLM_BASE_URL=${VLLM_BASE_URL}|g" .env
+          sed -i "s|^VLLM_MODEL=.*|VLLM_MODEL=${VLLM_MODEL}|g" .env
+          sed -i "s|^VLLM_API_KEY=.*|VLLM_API_KEY=${VLLM_API_KEY:-dummy}|g" .env
+          sed -i "s|^LLM_MODEL=.*|LLM_MODEL=${LLM_MODEL}|g" .env
+
+          # -----------------------------------------------------------------
+          # Pull the new images and start the stack.
+          # -----------------------------------------------------------------
+          docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" pull backend frontend
+          docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" up -d backend frontend
+
+          # -----------------------------------------------------------------
+          # Wait for services to become healthy.
+          # -----------------------------------------------------------------
+          for i in $(seq 1 ${HEALTH_RETRIES}); do
+            BACKEND_OK=$(curl -sf http://127.0.0.1:8001/health >/dev/null 2>&1 && echo yes || echo no)
+            FRONTEND_OK=$(curl -sf http://127.0.0.1/ >/dev/null 2>&1 && echo yes || echo no)
+            if [ "$BACKEND_OK" = "yes" ] && [ "$FRONTEND_OK" = "yes" ]; then
+              echo "Health checks passed on attempt $i."
+              exit 0
+            fi
+            echo "Waiting for services to become healthy (attempt $i/${HEALTH_RETRIES})..."
+            sleep ${HEALTH_INTERVAL}
+          done
+
+          echo "ERROR: Health checks failed after ${HEALTH_RETRIES} attempts."
+          exit 1
+          REMOTE_EOF
+        env:
+          SECRET_KEY: ${{ secrets.PROD_SECRET_KEY }}
+          CORS_ORIGINS: ${{ secrets.PROD_CORS_ORIGINS }}
+          VLLM_BASE_URL: ${{ secrets.PROD_VLLM_BASE_URL }}
+          VLLM_MODEL: ${{ secrets.PROD_VLLM_MODEL }}
+          VLLM_API_KEY: ${{ secrets.PROD_VLLM_API_KEY }}
+          LLM_MODEL: ${{ secrets.PROD_LLM_MODEL }}
+          HEALTH_RETRIES: ${{ env.HEALTH_RETRIES }}
+          HEALTH_INTERVAL: ${{ env.HEALTH_INTERVAL }}
+
+  # -------------------------------------------------------------------------
+  # 5. Rollback — restores the previously deployed tag if deploy fails
+  # -------------------------------------------------------------------------
+  rollback:
+    name: Rollback on failure
+    needs: deploy
+    runs-on: ubuntu-latest
+    if: failure()
+    timeout-minutes: 15
+
+    steps:
+      - name: Set up SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PROD_SSH_KEY }}
+
+      - name: Roll back to previous image tag
+        run: |
+          set -e
+
+          REMOTE="${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }}"
+
+          ssh -o StrictHostKeyChecking=accept-new "$REMOTE" "bash -s" <<'REMOTE_EOF'
+          set -e
+
+          DEPLOY_DIR="/opt/local-rag"
+          COMPOSE_FILE="docker-compose.prod.yml"
+          OVERRIDE_FILE="docker-compose.prod.ci.yml"
+          TAG_FILE=".deployed-tag"
+          PREV_TAG_FILE=".previous-deployed-tag"
+
+          cd "$DEPLOY_DIR"
+
+          if [ ! -f "$PREV_TAG_FILE" ]; then
+            echo "No previous tag found — nothing to roll back to."
+            exit 0
+          fi
+
+          PREV_TAG=$(cat "$PREV_TAG_FILE")
+          echo "Rolling back to tag: $PREV_TAG"
+
+          cat > "$OVERRIDE_FILE" <<OVERRIDE_EOF
+          services:
+            backend:
+              image: IMAGE_PLACEHOLDER_BACKEND
+            frontend:
+              image: IMAGE_PLACEHOLDER_FRONTEND
+          OVERRIDE_EOF
+
+          sed -i "s|IMAGE_PLACEHOLDER_BACKEND|ghcr.io/${{ env.OWNER }}/local-rag-backend:${PREV_TAG}|g" "$OVERRIDE_FILE"
+          sed -i "s|IMAGE_PLACEHOLDER_FRONTEND|ghcr.io/${{ env.OWNER }}/local-rag-frontend:${PREV_TAG}|g" "$OVERRIDE_FILE"
+
+          docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" pull backend frontend
+          docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" up -d backend frontend
+
+          # Restore the tag file so the system is consistent
+          echo "$PREV_TAG" > "$TAG_FILE"
+
+          echo "Rollback complete."
+          REMOTE_EOF
