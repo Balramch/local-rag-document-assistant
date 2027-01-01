@@ -52,6 +52,9 @@ jobs:
       - name: Ruff format check
         run: uv run ruff format --check src/ backend/ scripts/ config.py
 
+      - name: Install pytest
+        run: uv pip install pytest
+
       - name: Run tests
         run: uv run pytest tests/ -v --tb=short
 
