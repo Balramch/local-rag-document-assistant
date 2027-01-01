@@ -215,24 +215,20 @@ jobs:
       # COPY DOCKER COMPOSE FILE
       # -----------------------------------------------------
 
-      - name: Copy production Compose file and env
+      - name: Copy production Compose file
         env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_HOST: ${{ vars.EC2_HOST }}
+          EC2_USER: ${{ vars.EC2_USER }}
+          DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
         run: |
           set -euo pipefail
 
-          test -f "$COMPOSE_FILE"
-          test -f .env
+          test -f docker-compose.ec2.yml
 
-          scp "$COMPOSE_FILE" \
-            "$EC2_USER@$EC2_HOST:$DEPLOY_DIR/$COMPOSE_FILE"
+          scp docker-compose.ec2.yml \
+            "$EC2_USER@$EC2_HOST:$DEPLOY_DIR/docker-compose.ec2.yml"
 
-          # Copy existing .env directly to EC2
-          scp .env \
-            "$EC2_USER@$EC2_HOST:$DEPLOY_DIR/.env"
-
-          echo "Compose file and .env copied successfully."
+          echo "Compose file copied successfully."        
 
       # -----------------------------------------------------
       # GHCR AUTHENTICATION ON EC2
