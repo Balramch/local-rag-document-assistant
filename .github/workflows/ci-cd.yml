@@ -168,7 +168,7 @@ jobs:
       - name: Configure known hosts
         env:
           EC2_HOST: ${{ vars.EC2_HOST }}
-          EC2_KNOWN_HOSTS: ${{ secrets .EC2_KNOWN_HOSTS }}
+          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
         run: |
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
@@ -225,7 +225,7 @@ jobs:
       # COPY DOCKER COMPOSE FILE
       # -----------------------------------------------------
 
-      - name: Copy production Compose file
+      - name: Copy production Compose file and env
         env:
           EC2_HOST: ${{ vars.EC2_HOST }}
           EC2_USER: ${{ vars.EC2_USER }}
@@ -237,7 +237,11 @@ jobs:
           scp "$COMPOSE_FILE" \
             "$EC2_USER@$EC2_HOST:$DEPLOY_DIR/$COMPOSE_FILE"
 
-          echo "Compose file copied successfully."
+          # Copy production env template as .env on EC2
+          scp .env.production \
+            "$EC2_USER@$EC2_HOST:$DEPLOY_DIR/.env"
+
+          echo "Compose file and .env copied successfully."
 
       # -----------------------------------------------------
       # GHCR AUTHENTICATION ON EC2
@@ -275,15 +279,22 @@ jobs:
           EC2_USER: ${{ vars.EC2_USER }}
           IMAGE_OWNER: ${{ needs.build.outputs.image_owner }}
           IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
         shell: bash
         run: |
           set -euo pipefail
+
+          if [ -z "$SECRET_KEY" ]; then
+            echo "ERROR: SECRET_KEY is missing."
+            exit 1
+          fi
 
           ssh "$EC2_USER@$EC2_HOST" \
             "IMAGE_OWNER='$IMAGE_OWNER' \
              IMAGE_TAG='$IMAGE_TAG' \
              DEPLOY_DIR='$DEPLOY_DIR' \
              COMPOSE_FILE='$COMPOSE_FILE' \
+             SECRET_KEY='$SECRET_KEY' \
              bash -s" <<'REMOTE'
 
           set -Eeuo pipefail
@@ -294,6 +305,9 @@ jobs:
           export FRONTEND_IMAGE="ghcr.io/${IMAGE_OWNER}/local-rag-frontend"
 
           COMPOSE="docker compose -f $COMPOSE_FILE"
+
+          # Substitute SECRET_KEY into .env on EC2
+          sed -i "s/^SECRET_KEY=.*/SECRET_KEY=$SECRET_KEY/" .env
 
           echo "================================="
           echo "Validating deployment configuration"
