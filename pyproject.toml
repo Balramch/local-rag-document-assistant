@@ -24,3 +24,8 @@ dependencies = [
     "uvicorn[standard]",
     "cryptography>=4.0.0",
 ]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.8",
+]
