@@ -21,9 +21,11 @@ env:
   COMPOSE_FILE: docker-compose.ec2.yml
 
 jobs:
+
   # =========================================================
   # 1. CONTINUOUS INTEGRATION
   # =========================================================
+
   ci:
     name: Lint, Format and Test
     runs-on: ubuntu-latest
@@ -43,7 +45,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      - name: Install ruff
+      - name: Install Ruff
         run: uv pip install ruff
 
       - name: Ruff lint
@@ -61,9 +63,11 @@ jobs:
       - name: Check whitespace
         run: git diff --check
 
+
   # =========================================================
   # 2. BUILD AND PUSH IMAGES TO GHCR
   # =========================================================
+
   build:
     name: Build and Publish Docker Images
     runs-on: ubuntu-latest
@@ -89,7 +93,10 @@ jobs:
         id: image
         shell: bash
         run: |
+          set -euo pipefail
+
           OWNER="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+
           echo "owner=$OWNER" >> "$GITHUB_OUTPUT"
           echo "tag=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
@@ -104,6 +111,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # ---------------- BACKEND ----------------
+
       - name: Build and push backend
         uses: docker/build-push-action@v6
         with:
@@ -111,12 +119,13 @@ jobs:
           file: Dockerfile.backend.prod
           push: true
           tags: |
-            ghcr.io/${{ steps.image.outputs.owner }}/local-rag-backend:${{ steps.image.outputs.tag }}
-            ghcr.io/${{ steps.image.outputs.owner }}/local-rag-backend:latest
+            ghcr.io/${{ needs.build.outputs.image_owner || github.repository_owner }}/local-rag-backend:${{ github.sha }}
+            ghcr.io/${{ needs.build.outputs.image_owner || github.repository_owner }}/local-rag-backend:latest
           cache-from: type=gha,scope=local-rag-backend
           cache-to: type=gha,mode=max,scope=local-rag-backend
 
       # ---------------- FRONTEND ----------------
+
       - name: Build and push frontend
         uses: docker/build-push-action@v6
         with:
@@ -126,14 +135,16 @@ jobs:
           build-args: |
             VITE_API_BASE_URL=/api
           tags: |
-            ghcr.io/${{ steps.image.outputs.owner }}/local-rag-frontend:${{ steps.image.outputs.tag }}
-            ghcr.io/${{ steps.image.outputs.owner }}/local-rag-frontend:latest
+            ghcr.io/${{ github.repository_owner }}/local-rag-frontend:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/local-rag-frontend:latest
           cache-from: type=gha,scope=local-rag-frontend
           cache-to: type=gha,mode=max,scope=local-rag-frontend
+
 
   # =========================================================
   # 3. CONTINUOUS DEPLOYMENT TO EC2
   # =========================================================
+
   deploy:
     name: Deploy to EC2 Production
     runs-on: ubuntu-latest
@@ -143,8 +154,10 @@ jobs:
       name: production
 
     steps:
+
       - name: Checkout
         uses: actions/checkout@v4
+
 
       # -----------------------------------------------------
       # SSH CONFIGURATION
@@ -160,20 +173,20 @@ jobs:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
         run: |
+          set -euo pipefail
+
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
 
-          if [ -n "$EC2_KNOWN_HOSTS" ]; then
-            printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          elif [ -n "$EC2_HOST" ]; then
-            echo "EC2_KNOWN_HOSTS not set; scanning host key for $EC2_HOST..."
-            ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-          else
-            echo "ERROR: Neither EC2_KNOWN_HOSTS nor EC2_HOST is set."
+          if [ -z "$EC2_KNOWN_HOSTS" ]; then
+            echo "ERROR: EC2_KNOWN_HOSTS secret is missing."
             exit 1
           fi
 
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
           chmod 600 ~/.ssh/known_hosts
+
 
       # -----------------------------------------------------
       # SSH CONNECTIVITY
@@ -186,122 +199,152 @@ jobs:
         run: |
           set -euo pipefail
 
+          if [ -z "$EC2_HOST" ] || [ -z "$EC2_USER" ]; then
+            echo "ERROR: EC2_HOST or EC2_USER is missing."
+            exit 1
+          fi
+
           echo "Testing EC2 SSH connection..."
 
           ssh -o BatchMode=yes \
               -o StrictHostKeyChecking=yes \
               -o ConnectTimeout=15 \
               "$EC2_USER@$EC2_HOST" \
-              "whoami && hostname && docker --version"
+              "whoami && hostname && docker --version && docker compose version"
 
           echo "SSH connection successful."
 
+
       # -----------------------------------------------------
-      # PREPARE DEPLOYMENT DIRECTORY
+      # PREPARE EC2 DEPLOYMENT DIRECTORY
       # -----------------------------------------------------
 
       - name: Prepare EC2 deployment directory
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
-          DEPLOY_DIR: /opt/local-rag-document-assistant
+          DEPLOY_DIR: ${{ env.DEPLOY_DIR }}
         run: |
           set -euo pipefail
 
           ssh "$EC2_USER@$EC2_HOST" \
-            "sudo mkdir -p '$DEPLOY_DIR' &&
-             sudo chown '$EC2_USER:$EC2_USER' '$DEPLOY_DIR' &&
-             sudo chmod 755 '$DEPLOY_DIR'"
+            "sudo install -d \
+              -o '$EC2_USER' \
+              -g '$EC2_USER' \
+              -m 755 \
+              '$DEPLOY_DIR'"
 
-          echo "EC2 deployment directory is ready."
+          echo "Deployment directory prepared."
+
 
       # -----------------------------------------------------
-      # PREPARE .ENV FOR EC2 DEPLOYMENT
+      # CREATE PRODUCTION ENVIRONMENT FILE
       # -----------------------------------------------------
 
-      - name: Create .env for EC2 deployment
+      - name: Create production .env
         env:
           SECRET_KEY: ${{ secrets.SECRET_KEY }}
         run: |
           set -euo pipefail
 
           if [ -z "$SECRET_KEY" ]; then
-            echo "ERROR: SECRET_KEY secret is missing."
+            echo "ERROR: SECRET_KEY GitHub secret is missing."
             exit 1
           fi
 
-          # .env is gitignored so it is not present after checkout.
-          # Create it locally in CI from the repo defaults + SECRET_KEY secret.
-          printf '%s\n' \
-            "ENVIRONMENT=production" \
-            "LOG_LEVEL=info" \
-            "HOST=0.0.0.0" \
-            "PORT=8001" \
-            "WORKERS=1" \
-            "VITE_API_BASE_URL=/api" \
-            "VLLM_BASE_URL=" \
-            "VLLM_MODEL=" \
-            "VLLM_API_KEY=dummy" \
-            "LLM_MODEL=" \
-            "LLM_CONTEXT_WINDOW=8192" \
-            "MAX_OUTPUT_TOKENS=1500" \
-            "TEMPERATURE=0" \
-            "EMBEDDING_MODEL=BAAI/bge-m3" \
-            "EMBEDDING_NORMALIZE=true" \
-            "RERANKER_MODEL=cross-encoder/mmarco-mMiniLMv2-L12-H384-v1" \
-            "RETRIEVAL_TOP_K=8" \
-            "MAX_RETRIEVAL_CHUNKS=4" \
-            "MAX_RETRIEVAL_TOKENS=3500" \
-            "MIN_RELEVANCE_SCORE=0.20" \
-            "MMR_FETCH_K=20" \
-            "MMR_LAMBDA=0.5" \
-            "MAX_HISTORY_MESSAGES=15" \
-            "MAX_HISTORY_TOKENS=2000" \
-            "ENABLE_CONVERSATION_SUMMARY=true" \
-            "SUMMARY_TRIGGER_MESSAGES=20" \
-            "SESSION_LIFETIME_DAYS=7" \
-            "PASSWORD_ITERATIONS=600000" \
-            "CHROMA_DIR=/chroma_db" \
-            "DATA_DIR=/data" \
-            "UPLOAD_DIR=/app/uploads" \
-            "REDIS_URL=redis://redis:6379/0" \
-            "ENABLE_RESPONSE_CACHE=true" \
-            "RESPONSE_CACHE_TTL=3600" \
-            "SECRET_KEY=$SECRET_KEY" \
-            "CORS_ORIGINS=https://localhost" \
-            > .env
+          umask 077
 
-          echo ".env created for deployment."
+          cat > .env <<EOF
+          ENVIRONMENT=production
+          LOG_LEVEL=info
+          HOST=0.0.0.0
+          PORT=8001
+          WORKERS=1
+
+          VITE_API_BASE_URL=/api
+
+          VLLM_BASE_URL=
+          VLLM_MODEL=
+          VLLM_API_KEY=dummy
+
+          LLM_MODEL=
+          LLM_CONTEXT_WINDOW=8192
+          MAX_OUTPUT_TOKENS=1500
+          TEMPERATURE=0
+
+          EMBEDDING_MODEL=BAAI/bge-m3
+          EMBEDDING_NORMALIZE=true
+          RERANKER_MODEL=cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
+
+          RETRIEVAL_TOP_K=8
+          MAX_RETRIEVAL_CHUNKS=4
+          MAX_RETRIEVAL_TOKENS=3500
+          MIN_RELEVANCE_SCORE=0.20
+          MMR_FETCH_K=20
+          MMR_LAMBDA=0.5
+
+          MAX_HISTORY_MESSAGES=15
+          MAX_HISTORY_TOKENS=2000
+          ENABLE_CONVERSATION_SUMMARY=true
+          SUMMARY_TRIGGER_MESSAGES=20
+          SESSION_LIFETIME_DAYS=7
+          PASSWORD_ITERATIONS=600000
+
+          CHROMA_DIR=/chroma_db
+          DATA_DIR=/data
+          UPLOAD_DIR=/app/uploads
+
+          REDIS_URL=redis://redis:6379/0
+
+          ENABLE_RESPONSE_CACHE=true
+          RESPONSE_CACHE_TTL=3600
+
+          SECRET_KEY=$SECRET_KEY
+
+          CORS_ORIGINS=https://localhost
+          EOF
+
+          chmod 600 .env
+
+          echo "Production .env created."
+
 
       # -----------------------------------------------------
-      # COPY DOCKER COMPOSE FILE AND ENV TO EC2
+      # COPY FILES TO EC2
       # -----------------------------------------------------
 
-      - name: Copy production Compose file and env
+      - name: Copy and install production files on EC2
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
-          DEPLOY_DIR: /opt/local-rag-document-assistant
-          COMPOSE_FILE: docker-compose.ec2.yml
+          DEPLOY_DIR: ${{ env.DEPLOY_DIR }}
         run: |
           set -euo pipefail
 
-          test -f "$COMPOSE_FILE"
+          test -f docker-compose.ec2.yml
           test -f .env
 
-          # Use ssh + sudo tee to write files to a root-owned directory.
-          # scp fails with Permission denied when the target directory is
-          # owned by root; sudo tee works because it runs as root.
-          cat "$COMPOSE_FILE" | ssh "$EC2_USER@$EC2_HOST" \
-            "sudo tee '$DEPLOY_DIR/$COMPOSE_FILE' > /dev/null"
+          echo "Uploading files to EC2 temporary directory..."
 
-          cat .env | ssh "$EC2_USER@$EC2_HOST" \
-            "sudo tee '$DEPLOY_DIR/.env' > /dev/null"
+          scp docker-compose.ec2.yml \
+            "$EC2_USER@$EC2_HOST:/tmp/docker-compose.ec2.yml"
+
+          scp .env \
+            "$EC2_USER@$EC2_HOST:/tmp/local-rag-production.env"
+
+          echo "Installing files in deployment directory..."
 
           ssh "$EC2_USER@$EC2_HOST" \
-            "sudo chown '$EC2_USER:$EC2_USER' '$DEPLOY_DIR/$COMPOSE_FILE' '$DEPLOY_DIR/.env'"
+            "sudo install -o '$EC2_USER' -g '$EC2_USER' -m 644 \
+               /tmp/docker-compose.ec2.yml \
+               '$DEPLOY_DIR/docker-compose.ec2.yml' &&
+             sudo install -o '$EC2_USER' -g '$EC2_USER' -m 600 \
+               /tmp/local-rag-production.env \
+               '$DEPLOY_DIR/.env' &&
+             rm -f /tmp/docker-compose.ec2.yml /tmp/local-rag-production.env"
 
-          echo "Compose file and .env copied successfully."
+          echo "Production files installed successfully."
+
 
       # -----------------------------------------------------
       # GHCR AUTHENTICATION ON EC2
@@ -311,23 +354,25 @@ jobs:
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
-          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+          GHCR_USERNAME: ${{ vars.GHCR_USERNAME }}
           GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
         run: |
           set -euo pipefail
 
-          if [ -z "$GHCR_READ_TOKEN" ]; then
-            echo "ERROR: GHCR_READ_TOKEN is missing."
+          if [ -z "$GHCR_USERNAME" ] || [ -z "$GHCR_READ_TOKEN" ]; then
+            echo "ERROR: GHCR credentials are missing."
             exit 1
           fi
 
           printf '%s' "$GHCR_READ_TOKEN" |
-            ssh "$EC2_USER@$EC2_HOST" \
+            ssh -o StrictHostKeyChecking=yes \
+              "$EC2_USER@$EC2_HOST" \
               "docker login ghcr.io \
                 --username '$GHCR_USERNAME' \
                 --password-stdin"
 
           echo "GHCR authentication successful."
+
 
       # -----------------------------------------------------
       # DEPLOY APPLICATION
@@ -337,6 +382,8 @@ jobs:
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
+          DEPLOY_DIR: ${{ env.DEPLOY_DIR }}
+          COMPOSE_FILE: ${{ env.COMPOSE_FILE }}
           IMAGE_OWNER: ${{ needs.build.outputs.image_owner }}
           IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
         shell: bash
@@ -354,6 +401,7 @@ jobs:
 
           cd "$DEPLOY_DIR"
 
+          export IMAGE_TAG
           export BACKEND_IMAGE="ghcr.io/${IMAGE_OWNER}/local-rag-backend"
           export FRONTEND_IMAGE="ghcr.io/${IMAGE_OWNER}/local-rag-frontend"
 
@@ -362,6 +410,8 @@ jobs:
           echo "================================="
           echo "Validating deployment configuration"
           echo "================================="
+
+          chmod 600 .env
 
           $COMPOSE config --quiet
 
@@ -373,7 +423,9 @@ jobs:
 
           $COMPOSE up -d --remove-orphans
 
-          # Backend health check
+          # -------------------------------------------------
+          # BACKEND HEALTH CHECK
+          # -------------------------------------------------
 
           echo "Waiting for backend health..."
 
@@ -407,7 +459,9 @@ jobs:
 
           echo "Backend is healthy."
 
-          # Frontend health check
+          # -------------------------------------------------
+          # FRONTEND HEALTH CHECK
+          # -------------------------------------------------
 
           echo "Checking frontend..."
 
@@ -439,11 +493,14 @@ jobs:
 
           fi
 
+          echo "Frontend is healthy."
+
           echo "Production deployment successful!"
 
           $COMPOSE ps
 
           REMOTE
+
 
       # -----------------------------------------------------
       # DEPLOYMENT SUMMARY
