@@ -17,15 +17,13 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/opt/local-rag' }}
-  COMPOSE_FILE: ${{ vars.COMPOSE_FILE || 'docker-compose.ec2.yml' }}
+  DEPLOY_DIR: /opt/local-rag
+  COMPOSE_FILE: docker-compose.ec2.yml
 
 jobs:
-
   # =========================================================
   # 1. CONTINUOUS INTEGRATION
   # =========================================================
-
   ci:
     name: Lint, Format and Test
     runs-on: ubuntu-latest
@@ -45,7 +43,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      - name: Install Ruff
+      - name: Install ruff
         run: uv pip install ruff
 
       - name: Ruff lint
@@ -63,11 +61,9 @@ jobs:
       - name: Check whitespace
         run: git diff --check
 
-
   # =========================================================
   # 2. BUILD AND PUSH IMAGES TO GHCR
   # =========================================================
-
   build:
     name: Build and Publish Docker Images
     runs-on: ubuntu-latest
@@ -94,7 +90,6 @@ jobs:
         shell: bash
         run: |
           OWNER="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
-
           echo "owner=$OWNER" >> "$GITHUB_OUTPUT"
           echo "tag=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
@@ -108,7 +103,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Backend image
+      # ---------------- BACKEND ----------------
       - name: Build and push backend
         uses: docker/build-push-action@v6
         with:
@@ -121,7 +116,7 @@ jobs:
           cache-from: type=gha,scope=local-rag-backend
           cache-to: type=gha,mode=max,scope=local-rag-backend
 
-      # Frontend image
+      # ---------------- FRONTEND ----------------
       - name: Build and push frontend
         uses: docker/build-push-action@v6
         with:
@@ -136,11 +131,9 @@ jobs:
           cache-from: type=gha,scope=local-rag-frontend
           cache-to: type=gha,mode=max,scope=local-rag-frontend
 
-
   # =========================================================
   # 3. CONTINUOUS DEPLOYMENT TO EC2
   # =========================================================
-
   deploy:
     name: Deploy to EC2 Production
     runs-on: ubuntu-latest
@@ -148,9 +141,6 @@ jobs:
 
     environment:
       name: production
-
-    permissions:
-      contents: read
 
     steps:
       - name: Checkout
@@ -167,7 +157,7 @@ jobs:
 
       - name: Configure known hosts
         env:
-          EC2_HOST: ${{ vars.EC2_HOST }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
         run: |
           mkdir -p ~/.ssh
@@ -191,8 +181,8 @@ jobs:
 
       - name: Test EC2 SSH connection
         env:
-          EC2_HOST: ${{ vars.EC2_HOST }}
-          EC2_USER: ${{ vars.EC2_USER }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
         run: |
           set -euo pipefail
 
@@ -212,8 +202,8 @@ jobs:
 
       - name: Prepare EC2 deployment directory
         env:
-          EC2_HOST: ${{ vars.EC2_HOST }}
-          EC2_USER: ${{ vars.EC2_USER }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
         run: |
           set -euo pipefail
 
@@ -227,18 +217,19 @@ jobs:
 
       - name: Copy production Compose file and env
         env:
-          EC2_HOST: ${{ vars.EC2_HOST }}
-          EC2_USER: ${{ vars.EC2_USER }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
         run: |
           set -euo pipefail
 
           test -f "$COMPOSE_FILE"
+          test -f .env
 
           scp "$COMPOSE_FILE" \
             "$EC2_USER@$EC2_HOST:$DEPLOY_DIR/$COMPOSE_FILE"
 
-          # Copy production env template as .env on EC2
-          scp .env.production \
+          # Copy existing .env directly to EC2
+          scp .env \
             "$EC2_USER@$EC2_HOST:$DEPLOY_DIR/.env"
 
           echo "Compose file and .env copied successfully."
@@ -249,9 +240,9 @@ jobs:
 
       - name: Login to GHCR on EC2
         env:
-          EC2_HOST: ${{ vars.EC2_HOST }}
-          EC2_USER: ${{ vars.EC2_USER }}
-          GHCR_USERNAME: ${{ vars.GHCR_USERNAME }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
           GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
         run: |
           set -euo pipefail
@@ -275,8 +266,8 @@ jobs:
 
       - name: Deploy application
         env:
-          EC2_HOST: ${{ vars.EC2_HOST }}
-          EC2_USER: ${{ vars.EC2_USER }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
           IMAGE_OWNER: ${{ needs.build.outputs.image_owner }}
           IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
           SECRET_KEY: ${{ secrets.SECRET_KEY }}
@@ -389,11 +380,7 @@ jobs:
 
           fi
 
-          echo "Frontend is healthy."
-
-          echo "================================="
           echo "Production deployment successful!"
-          echo "================================="
 
           $COMPOSE ps
 
