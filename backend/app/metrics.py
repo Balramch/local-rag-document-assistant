@@ -81,6 +81,7 @@ TOTAL_CHUNKS = "total_chunks"
 # Decorators
 # ---------------------------------------------------------------------------
 
+
 def track_http_request(func):
     """Decorator to track HTTP request count and latency."""
 
@@ -100,7 +101,11 @@ def track_http_request(func):
             duration = time.perf_counter() - start
             _counter(
                 HTTP_REQUESTS_TOTAL,
-                {"method": method, "endpoint": endpoint, "status_code": str(status_code)},
+                {
+                    "method": method,
+                    "endpoint": endpoint,
+                    "status_code": str(status_code),
+                },
             )
             _histogram(
                 HTTP_REQUEST_DURATION_SECONDS,
@@ -137,6 +142,7 @@ def track_rag_query(func):
 # Prometheus text exposition output
 # ---------------------------------------------------------------------------
 
+
 def _escape_label(value: str) -> str:
     """Escape a label value for Prometheus text format."""
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
@@ -152,9 +158,13 @@ def _format_metric(
     lines = [f"# HELP {name} {help_text}", f"# TYPE {name} {metric_type}"]
     for labels, value in samples:
         if labels:
-            label_str = "{" + ",".join(
-                f'{k}="{_escape_label(v)}"' for k, v in sorted(labels.items())
-            ) + "}"
+            label_str = (
+                "{"
+                + ",".join(
+                    f'{k}="{_escape_label(v)}"' for k, v in sorted(labels.items())
+                )
+                + "}"
+            )
         else:
             label_str = ""
         lines.append(f"{name}{label_str} {value}{unit}")
@@ -216,7 +226,9 @@ def prometheus_output() -> str:
                 _format_metric(
                     bname,
                     f"Histogram of {bname}.",
-                    "histogram" if not bname.endswith(("_sum", "_count")) else "counter",
+                    "histogram"
+                    if not bname.endswith(("_sum", "_count"))
+                    else "counter",
                     bucket_samples[bname],
                 )
             )
@@ -238,6 +250,7 @@ def prometheus_output() -> str:
 # ---------------------------------------------------------------------------
 # Convenience setters (used by services)
 # ---------------------------------------------------------------------------
+
 
 def set_active_sessions(count: int):
     _gauge(ACTIVE_SESSIONS, float(count))

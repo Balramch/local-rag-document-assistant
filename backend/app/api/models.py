@@ -1,14 +1,10 @@
-
 import json
-import os
-
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from fastapi import APIRouter, HTTPException
 
 from config import config
-
 
 router = APIRouter(prefix="/api", tags=["Models"])
 
@@ -31,7 +27,7 @@ def _fetch_ollama_models() -> list[dict]:
             status_code=502,
             detail=f"Ollama returned HTTP {error.code}",
         )
-    except (URLError, TimeoutError, OSError):
+    except URLError, TimeoutError, OSError:
         raise HTTPException(
             status_code=503,
             detail=(
@@ -39,7 +35,7 @@ def _fetch_ollama_models() -> list[dict]:
                 "Check whether Ollama is running and a model is pulled."
             ),
         )
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except json.JSONDecodeError, UnicodeDecodeError:
         raise HTTPException(
             status_code=502,
             detail="Ollama returned an invalid JSON response.",
@@ -50,11 +46,13 @@ def _fetch_ollama_models() -> list[dict]:
         model_name = model.get("name") or model.get("model")
         if not model_name:
             continue
-        models.append({
-            "name": model_name,
-            "size": model.get("size"),
-            "modified_at": model.get("modified_at"),
-        })
+        models.append(
+            {
+                "name": model_name,
+                "size": model.get("size"),
+                "modified_at": model.get("modified_at"),
+            }
+        )
 
     return models
 
@@ -77,15 +75,14 @@ def _fetch_vllm_models() -> list[dict]:
             status_code=502,
             detail=f"vLLM returned HTTP {error.code}",
         )
-    except (URLError, TimeoutError, OSError):
+    except URLError, TimeoutError, OSError:
         raise HTTPException(
             status_code=503,
             detail=(
-                "Cannot connect to vLLM. "
-                "Check whether vLLM is running on port 8000."
+                "Cannot connect to vLLM. Check whether vLLM is running on port 8000."
             ),
         )
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except json.JSONDecodeError, UnicodeDecodeError:
         raise HTTPException(
             status_code=502,
             detail="vLLM returned an invalid JSON response.",
@@ -96,11 +93,13 @@ def _fetch_vllm_models() -> list[dict]:
         model_name = model.get("id") or model.get("name") or model.get("model")
         if not model_name:
             continue
-        models.append({
-            "name": model_name,
-            "size": model.get("size"),
-            "modified_at": model.get("modified_at"),
-        })
+        models.append(
+            {
+                "name": model_name,
+                "size": model.get("size"),
+                "modified_at": model.get("modified_at"),
+            }
+        )
 
     return models
 

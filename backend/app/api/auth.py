@@ -1,5 +1,5 @@
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -12,7 +12,6 @@ from backend.app.security import (
     hash_password,
     verify_password,
 )
-
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -45,7 +44,9 @@ class ProfileUpdate(BaseModel):
 def normalize_email(email: str) -> str:
     normalized = email.strip().casefold()
     if not EMAIL_PATTERN.fullmatch(normalized):
-        raise HTTPException(status_code=400, detail="A valid email address is required.")
+        raise HTTPException(
+            status_code=400, detail="A valid email address is required."
+        )
     return normalized
 
 
@@ -100,7 +101,7 @@ def require_admin(request: Request) -> dict:
 
 async def _issue_token(memory, user: dict) -> str:
     token = create_auth_token()
-    expires_at = (datetime.now(timezone.utc) + SESSION_LIFETIME).isoformat()
+    expires_at = (datetime.now(UTC) + SESSION_LIFETIME).isoformat()
     await run_in_threadpool(
         memory.create_auth_session,
         hash_auth_token(token),
@@ -224,9 +225,7 @@ async def update_current_user(body: ProfileUpdate, request: Request):
 
     name = normalize_name(changes["name"]) if changes.get("name") is not None else None
     email = (
-        normalize_email(changes["email"])
-        if changes.get("email") is not None
-        else None
+        normalize_email(changes["email"]) if changes.get("email") is not None else None
     )
 
     new_password = changes.get("new_password")
@@ -247,7 +246,9 @@ async def update_current_user(body: ProfileUpdate, request: Request):
             current_password,
             stored_hash,
         ):
-            raise HTTPException(status_code=400, detail="Current password is incorrect.")
+            raise HTTPException(
+                status_code=400, detail="Current password is incorrect."
+            )
         password_hash = await run_in_threadpool(hash_password, new_password)
     else:
         if current_password is not None:

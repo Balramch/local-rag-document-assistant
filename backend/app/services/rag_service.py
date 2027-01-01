@@ -13,7 +13,6 @@ def estimate_tokens(text: str | None) -> int:
 
 
 class RAGService:
-
     def __init__(self, rag_application):
         self.rag = rag_application
 
@@ -28,12 +27,9 @@ class RAGService:
         user_llm_config: dict | None = None,
     ):
         if agent_mode:
-
             # Agent mode is handled via the streaming endpoint
             # which calls run_agent directly with the FastAPI app.
-            raise ValueError(
-                "Use ask_stream_agent() for agent_mode requests."
-            )
+            raise ValueError("Use ask_stream_agent() for agent_mode requests.")
 
         # Execute the existing RAG pipeline
         answer, documents, latency_info = self.rag.ask(
@@ -66,11 +62,13 @@ class RAGService:
         for document in documents:
             metadata = document.metadata or {}
 
-            sources.append({
-                "source": metadata.get("source", "Unknown"),
-                "page": metadata.get("page"),
-                "content": document.page_content[:1000]
-            })
+            sources.append(
+                {
+                    "source": metadata.get("source", "Unknown"),
+                    "page": metadata.get("page"),
+                    "content": document.page_content[:1000],
+                }
+            )
 
         return answer, sources, latency_info
 
@@ -83,7 +81,7 @@ class RAGService:
         agent_mode: bool = False,
         document_language: str | None = None,
         user_llm_config: dict | None = None,
-        app=None
+        app=None,
     ):
         """
         Stream the RAG pipeline token-by-token.
@@ -113,7 +111,6 @@ class RAGService:
             # Stream the answer word by word for UI effect
             words = answer.split()
             for i, word in enumerate(words):
-
                 token = word + (" " if i < len(words) - 1 else "")
                 yield token, sources, trace, None
 
@@ -122,13 +119,18 @@ class RAGService:
             )
             input_tokens = estimate_tokens(input_text)
             output_tokens = estimate_tokens(answer)
-            yield "", sources, trace, {
-                "total_ms": total_ms,
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "total_tokens": input_tokens + output_tokens,
-                "tokens_estimated": True,
-            }
+            yield (
+                "",
+                sources,
+                trace,
+                {
+                    "total_ms": total_ms,
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "total_tokens": input_tokens + output_tokens,
+                    "tokens_estimated": True,
+                },
+            )
             return
 
         # Non-agent mode: use the streaming RAG pipeline
@@ -141,17 +143,18 @@ class RAGService:
             document_language=document_language,
             user_llm_config=user_llm_config,
         ):
-
             sources = []
 
             for document in documents:
                 metadata = document.metadata or {}
 
-                sources.append({
-                    "source": metadata.get("source", "Unknown"),
-                    "page": metadata.get("page"),
-                    "content": document.page_content[:1000]
-                })
+                sources.append(
+                    {
+                        "source": metadata.get("source", "Unknown"),
+                        "page": metadata.get("page"),
+                        "content": document.page_content[:1000],
+                    }
+                )
 
             # Add token counts (input = question, output = accumulated answer so far)
             if latency_info is not None:
@@ -160,18 +163,13 @@ class RAGService:
                     input_text = "\n".join(
                         [
                             question,
-                            *(
-                                source.get("content", "")
-                                for source in sources
-                            ),
+                            *(source.get("content", "") for source in sources),
                         ]
                     )
                     latency_info["input_tokens"] = estimate_tokens(input_text)
                     estimated = True
                 if latency_info.get("output_tokens") is None:
-                    latency_info["output_tokens"] = estimate_tokens(
-                        streamed_answer
-                    )
+                    latency_info["output_tokens"] = estimate_tokens(streamed_answer)
                     estimated = True
                 latency_info["total_tokens"] = (
                     latency_info["input_tokens"] + latency_info["output_tokens"]

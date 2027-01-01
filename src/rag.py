@@ -1,19 +1,16 @@
-
-from dataclasses import dataclass
 import re
 import time
+from dataclasses import dataclass
 
-from config import (
-    config,
-    LLM_CONTEXT_WINDOW,
-    MAX_OUTPUT_TOKENS,
-    MAX_RETRIEVAL_CHUNKS,
-    MAX_RETRIEVAL_TOKENS,
-    estimate_tokens,
-)
 from langchain_openai import ChatOpenAI
 from sentence_transformers import CrossEncoder
 
+from config import (
+    MAX_RETRIEVAL_CHUNKS,
+    MAX_RETRIEVAL_TOKENS,
+    config,
+    estimate_tokens,
+)
 
 # ==========================================
 # Configuration
@@ -53,7 +50,7 @@ class ThinkingTagFilter:
             if self._inside_thinking:
                 match = THINKING_CLOSE_PATTERN.search(self._buffer)
                 if match:
-                    self._buffer = self._buffer[match.end():]
+                    self._buffer = self._buffer[match.end() :]
                     self._inside_thinking = False
                     continue
 
@@ -66,8 +63,8 @@ class ThinkingTagFilter:
 
             match = THINKING_OPEN_PATTERN.search(self._buffer)
             if match:
-                output.append(self._buffer[:match.start()])
-                self._buffer = self._buffer[match.end():]
+                output.append(self._buffer[: match.start()])
+                self._buffer = self._buffer[match.end() :]
                 self._inside_thinking = True
                 continue
 
@@ -95,9 +92,7 @@ class ThinkingTagFilter:
 def strip_thinking_tags(text: str) -> str:
     """Remove complete or unterminated <think> and <thinking> blocks."""
     thinking_filter = ThinkingTagFilter()
-    return (
-        thinking_filter.feed(text) + thinking_filter.finish()
-    ).strip()
+    return (thinking_filter.feed(text) + thinking_filter.finish()).strip()
 
 
 LLM_MODEL = config.llm_model
@@ -126,17 +121,14 @@ def _build_context(documents):
     for document in documents[:MAX_RETRIEVAL_CHUNKS]:
         metadata = document.metadata or {}
         separator = "\n\n" if parts else ""
-        prefix = (
-            f"{separator}Source: {metadata.get('source', 'Unknown')}\n"
-            "Content:\n"
-        )
+        prefix = f"{separator}Source: {metadata.get('source', 'Unknown')}\nContent:\n"
         remaining_tokens = MAX_RETRIEVAL_TOKENS - used_tokens
         content_budget = remaining_tokens - estimate_tokens(prefix)
         if content_budget <= 0:
             break
 
         content_bytes = document.page_content.encode("utf-8")
-        content = content_bytes[:content_budget * 4].decode(
+        content = content_bytes[: content_budget * 4].decode(
             "utf-8",
             errors="ignore",
         )
@@ -154,17 +146,14 @@ def _build_context(documents):
 # RAG Application
 # ==========================================
 
-class RAGApplication:
 
+class RAGApplication:
     def __init__(self, vector_store):
 
         self.vector_store = vector_store
 
         # Load local cross-encoder reranker
-        self.reranker = CrossEncoder(
-            RERANKER_MODEL,
-            max_length=512
-        )
+        self.reranker = CrossEncoder(RERANKER_MODEL, max_length=512)
 
         # Initialize LLM via vLLM (OpenAI-compatible API)
         self.llm = ChatOpenAI(
@@ -194,10 +183,7 @@ class RAGApplication:
         RERANKER_MODEL = config.reranker_model
 
         # Re-initialize the cross-encoder reranker.
-        self.reranker = CrossEncoder(
-            RERANKER_MODEL,
-            max_length=512
-        )
+        self.reranker = CrossEncoder(RERANKER_MODEL, max_length=512)
 
         # Re-initialize the LLM via vLLM.
         self.llm = ChatOpenAI(
@@ -217,7 +203,6 @@ class RAGApplication:
             "status": "reloaded",
         }
 
-
     # ======================================
     # Stage 1: Document Retrieval
     # ======================================
@@ -228,7 +213,7 @@ class RAGApplication:
         source=None,
         source_ids=None,
         search_mode="mmr",
-        document_language=None
+        document_language=None,
     ):
         """
         Retrieve candidate documents using
@@ -250,75 +235,51 @@ class RAGApplication:
             filter_conditions.append({"source": source})
 
         if source_ids:
-            filter_conditions.append(
-                {"document_id": {"$in": list(source_ids)}}
-            )
+            filter_conditions.append({"document_id": {"$in": list(source_ids)}})
 
         if len(filter_conditions) == 0:
-
             metadata_filter = None
 
         elif len(filter_conditions) == 1:
-
             metadata_filter = filter_conditions[0]
 
         else:
-
             metadata_filter = {"$and": filter_conditions}
 
         # Similarity Search
         if search_mode == "similarity":
-
-            results = (
-                self.vector_store
-                .similarity_search_with_relevance_scores(
-                    query=question,
-                    k=RETRIEVAL_TOP_K,
-                    filter=metadata_filter
-                )
+            results = self.vector_store.similarity_search_with_relevance_scores(
+                query=question, k=RETRIEVAL_TOP_K, filter=metadata_filter
             )
 
             # Apply relevance threshold
             candidates = [
-                (doc, score)
-                for doc, score in results
-                if score >= MIN_RELEVANCE_SCORE
+                (doc, score) for doc, score in results if score >= MIN_RELEVANCE_SCORE
             ]
 
-            documents = [
-                doc for doc, score in candidates
-            ]
+            documents = [doc for doc, score in candidates]
 
         # Maximum Marginal Relevance Search
         elif search_mode == "mmr":
-
-            documents = (
-                self.vector_store
-                .max_marginal_relevance_search(
-                    query=question,
-                    k=RETRIEVAL_TOP_K,
-                    fetch_k=MMR_FETCH_K,
-                    lambda_mult=MMR_LAMBDA,
-                    filter=metadata_filter
-                )
+            documents = self.vector_store.max_marginal_relevance_search(
+                query=question,
+                k=RETRIEVAL_TOP_K,
+                fetch_k=MMR_FETCH_K,
+                lambda_mult=MMR_LAMBDA,
+                filter=metadata_filter,
             )
 
         else:
-
-            raise ValueError(
-                "search_mode must be 'similarity' or 'mmr'"
-            )
+            raise ValueError("search_mode must be 'similarity' or 'mmr'")
 
         latency_ms = (time.perf_counter() - start_time) * 1000
 
         if not documents:
-
             self.last_results = []
 
             return [], latency_ms
 
         return documents, latency_ms
-
 
     # ======================================
     # Stage 2: Cross-Encoder Reranking
@@ -335,51 +296,33 @@ class RAGApplication:
         start_time = time.perf_counter()
 
         if not documents:
-
             self.last_results = []
 
             return [], 0.0
 
         # Create question-document pairs
-        pairs = [
-            (question, doc.page_content)
-            for doc in documents
-        ]
+        pairs = [(question, doc.page_content) for doc in documents]
 
         # Calculate cross-encoder scores
-        rerank_scores = self.reranker.predict(
-            pairs,
-            show_progress_bar=False
-        )
+        rerank_scores = self.reranker.predict(pairs, show_progress_bar=False)
 
         # Sort documents by reranking score
         ranked_results = sorted(
-            zip(rerank_scores, documents),
-            key=lambda item: item[0],
-            reverse=True
+            zip(rerank_scores, documents), key=lambda item: item[0], reverse=True
         )
 
         # Select final top-k documents
-        self.last_results = ranked_results[
-            :MAX_RETRIEVAL_CHUNKS
-        ]
+        self.last_results = ranked_results[:MAX_RETRIEVAL_CHUNKS]
 
         latency_ms = (time.perf_counter() - start_time) * 1000
 
-        return [
-            doc
-            for score, doc in self.last_results
-        ], latency_ms
+        return [doc for score, doc in self.last_results], latency_ms
 
     # ------------------------------------------------------------------
     # External LLM (user-provided API key)
     # ------------------------------------------------------------------
 
-    def _call_external_llm(
-        self,
-        prompt: str,
-        user_llm_config: dict
-    ) -> str:
+    def _call_external_llm(self, prompt: str, user_llm_config: dict) -> str:
         """
         Call an external LLM API using the user's API key.
 
@@ -484,9 +427,7 @@ class RAGApplication:
                 result = json.loads(response.read().decode("utf-8"))
         except HTTPError as error:
             body = error.read().decode() if error.fp else ""
-            raise RuntimeError(
-                f"LLM API returned HTTP {error.code}: {body}"
-            ) from error
+            raise RuntimeError(f"LLM API returned HTTP {error.code}: {body}") from error
         except (URLError, OSError) as error:
             raise RuntimeError(
                 f"Cannot connect to LLM API at {url}: {error}"
@@ -512,7 +453,6 @@ class RAGApplication:
                 return choices[0].get("message", {}).get("content", "")
             return ""
 
-
     def generate_answer(self, question, documents, user_llm_config=None):
         """
         Generate an answer using only
@@ -523,7 +463,6 @@ class RAGApplication:
         """
 
         if not documents:
-
             return (
                 "I couldn't find sufficiently relevant "
                 "information in the indexed documents."
@@ -566,9 +505,7 @@ Answer:
 
         # If user has configured an external LLM, use it
         if user_llm_config and user_llm_config.get("_api_key"):
-            return strip_thinking_tags(
-                self._call_external_llm(prompt, user_llm_config)
-            )
+            return strip_thinking_tags(self._call_external_llm(prompt, user_llm_config))
 
         response = self.llm.invoke(prompt)
 
@@ -588,7 +525,6 @@ Answer:
         start_time = time.perf_counter()
 
         if not documents:
-
             yield (
                 "I couldn't find sufficiently relevant "
                 "information in the indexed documents."
@@ -656,7 +592,6 @@ Answer:
         output_tokens = None
         thinking_filter = ThinkingTagFilter()
         async for chunk in self.llm.astream(prompt):
-
             usage = getattr(chunk, "usage_metadata", None)
             if usage:
                 input_tokens = usage.get("input_tokens", input_tokens)
@@ -677,7 +612,6 @@ Answer:
             output_tokens=output_tokens,
         )
 
-
     # ======================================
     # Stage 4: Complete RAG Pipeline
     # ======================================
@@ -689,7 +623,7 @@ Answer:
         source_ids=None,
         search_mode="mmr",
         document_language=None,
-        user_llm_config=None
+        user_llm_config=None,
     ):
         """
         Execute the complete RAG workflow:
@@ -709,21 +643,19 @@ Answer:
             source=source,
             source_ids=source_ids,
             search_mode=search_mode,
-            document_language=document_language
+            document_language=document_language,
         )
 
         # Stage 2: Reranking
         final_documents, rerank_latency = self.rerank(
-            question=question,
-            documents=documents,
-            document_language=document_language
+            question=question, documents=documents, document_language=document_language
         )
 
         # Stage 3: Answer generation
         answer = self.generate_answer(
             question=question,
             documents=final_documents,
-            user_llm_config=user_llm_config
+            user_llm_config=user_llm_config,
         )
 
         total_latency_ms = (time.perf_counter() - total_start) * 1000
@@ -734,7 +666,7 @@ Answer:
             "generate_ms": round(
                 total_latency_ms - retrieve_latency - rerank_latency, 1
             ),
-            "total_ms": round(total_latency_ms, 1)
+            "total_ms": round(total_latency_ms, 1),
         }
 
         return answer, final_documents, latency_info
@@ -750,7 +682,7 @@ Answer:
         source_ids=None,
         search_mode="mmr",
         document_language=None,
-        user_llm_config=None
+        user_llm_config=None,
     ):
         """
         Execute the complete RAG workflow with streaming:
@@ -770,28 +702,22 @@ Answer:
             source=source,
             source_ids=source_ids,
             search_mode=search_mode,
-            document_language=document_language
+            document_language=document_language,
         )
 
         # Stage 2: Reranking
         final_documents, rerank_latency = self.rerank(
-            question=question,
-            documents=documents,
-            document_language=document_language
+            question=question, documents=documents, document_language=document_language
         )
 
         # Stage 3: Stream answer generation
         async for item in self.generate_answer_stream(
             question=question,
             documents=final_documents,
-            user_llm_config=user_llm_config
+            user_llm_config=user_llm_config,
         ):
-
             if isinstance(item, GenerationUsage):
-
-                total_latency_ms = (
-                    time.perf_counter() - total_start
-                ) * 1000
+                total_latency_ms = (time.perf_counter() - total_start) * 1000
 
                 latency_info = {
                     "retrieve_ms": round(retrieve_latency, 1),
@@ -803,10 +729,7 @@ Answer:
                     latency_info["input_tokens"] = item.input_tokens
                 if item.output_tokens is not None:
                     latency_info["output_tokens"] = item.output_tokens
-                if (
-                    item.input_tokens is not None
-                    and item.output_tokens is not None
-                ):
+                if item.input_tokens is not None and item.output_tokens is not None:
                     latency_info["total_tokens"] = (
                         item.input_tokens + item.output_tokens
                     )
@@ -814,5 +737,4 @@ Answer:
                 yield "", final_documents, latency_info
 
             else:
-
                 yield item, final_documents, None

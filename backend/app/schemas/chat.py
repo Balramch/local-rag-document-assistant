@@ -1,18 +1,13 @@
-
 from datetime import datetime
 from typing import Any, Literal
 
-from config import MAX_HISTORY_MESSAGES, MAX_HISTORY_TOKENS
 from pydantic import BaseModel, Field, field_validator
+
+from config import MAX_HISTORY_MESSAGES, MAX_HISTORY_TOKENS
 
 
 class ChatRequest(BaseModel):
-
-    message: str = Field(
-        ...,
-        min_length=1,
-        description="Question asked by the user"
-    )
+    message: str = Field(..., min_length=1, description="Question asked by the user")
 
     session_id: str | None = None
 
@@ -25,15 +20,13 @@ class ChatRequest(BaseModel):
     source: str | None = None
 
     source_ids: list[str] | None = Field(
-        None,
-        description="Exact document_id(s) to filter retrieval by."
+        None, description="Exact document_id(s) to filter retrieval by."
     )
 
     search_mode: Literal["similarity", "mmr", "hybrid"] = "mmr"
 
     agent_mode: bool = Field(
-        False,
-        description="Enable agentic multi-hop RAG with LangGraph."
+        False, description="Enable agentic multi-hop RAG with LangGraph."
     )
 
     document_language: str | None = None
@@ -52,42 +45,35 @@ class ChatRequest(BaseModel):
 
 
 class MessageEditRequest(BaseModel):
-
     content: str = Field(..., min_length=1)
 
 
 class SourceDocument(BaseModel):
-
     source: str
     page: int | str | None = None
     content: str
 
 
 class ChatResponse(BaseModel):
-
     session_id: str
     answer: str
     user_message_id: str | None = None
     assistant_message_id: str | None = None
-    sources: list[SourceDocument] = Field(
-        default_factory=list
-    )
+    sources: list[SourceDocument] = Field(default_factory=list)
     trace: list[dict] = Field(
         default_factory=list,
-        description="Agent execution trace (when agent_mode is enabled)."
+        description="Agent execution trace (when agent_mode is enabled).",
     )
     latency: LatencyInfo | None = Field(
         None,
-        description="Per-stage latency breakdown (retrieve/rerank/generate/total ms)."
+        description="Per-stage latency breakdown (retrieve/rerank/generate/total ms).",
     )
     evaluation: EvaluationScore | None = Field(
-        None,
-        description="Per-message Ragas evaluation scores."
+        None, description="Per-message Ragas evaluation scores."
     )
 
 
 class LatencyInfo(BaseModel):
-
     retrieve_ms: float | None = None
     rerank_ms: float | None = None
     generate_ms: float | None = None
@@ -99,7 +85,6 @@ class LatencyInfo(BaseModel):
 
 
 class EvaluationScore(BaseModel):
-
     faithfulness: float | None = None
     answer_relevancy: float | None = None
     context_precision: float | None = None
@@ -115,8 +100,8 @@ class EvaluationScore(BaseModel):
 # Metrics / Evaluation schemas
 # --------------------------------------------------
 
-class MetricsResponse(BaseModel):
 
+class MetricsResponse(BaseModel):
     retrieval_metrics: dict = Field(default_factory=dict)
     ragas_metrics: dict = Field(default_factory=dict)
     total_questions: int = 0
@@ -127,8 +112,8 @@ class MetricsResponse(BaseModel):
 # Persistent session / message schemas
 # --------------------------------------------------
 
-class Message(BaseModel):
 
+class Message(BaseModel):
     id: str
     role: str
     content: str
@@ -139,7 +124,6 @@ class Message(BaseModel):
 
 
 class Session(BaseModel):
-
     session_id: str
     title: str
     message_count: int = 0
@@ -148,7 +132,6 @@ class Session(BaseModel):
 
 
 class SessionWithMessages(Session):
-
     messages: list[Message] = Field(default_factory=list)
     history_limit_reached: bool = False
     estimated_history_tokens: int = 0
@@ -157,7 +140,6 @@ class SessionWithMessages(Session):
 
 
 class SessionListItem(BaseModel):
-
     session_id: str
     title: str
     message_count: int
@@ -166,7 +148,6 @@ class SessionListItem(BaseModel):
 
 
 class DeleteResponse(BaseModel):
-
     message: str
     session_id: str
     deleted_messages: int

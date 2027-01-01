@@ -1,4 +1,3 @@
-
 """LLM-as-judge evaluation for independent relevance judgments.
 
 Uses vLLM (Qwen3-8B) to judge whether retrieved chunks are relevant to
@@ -11,20 +10,15 @@ Includes in-memory caching to avoid re-evaluating the same question+contexts.
 """
 
 from __future__ import annotations
-import os
+
 import hashlib
 import json
+import os
 import urllib.request
 from urllib.error import HTTPError, URLError
 
-VLLM_BASE_URL = os.getenv(
-    "VLLM_BASE_URL",
-    "http://127.0.0.1:8000"
-)
-JUDGE_MODEL = os.getenv(
-    "JUDGE_MODEL",
-    "Qwen/Qwen3-8B"
-)
+VLLM_BASE_URL = os.getenv("VLLM_BASE_URL", "http://127.0.0.1:8000")
+JUDGE_MODEL = os.getenv("JUDGE_MODEL", "Qwen/Qwen3-8B")
 
 
 def compute_cache_key(
@@ -59,9 +53,7 @@ class RagasJudge:
         data = json.dumps(
             {
                 "model": self._model,
-                "messages": [
-                    {"role": "user", "content": prompt}
-                ],
+                "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0,
                 "stream": False,
             }
@@ -77,9 +69,7 @@ class RagasJudge:
                 result = json.loads(resp.read().decode())
         except HTTPError as error:
             body = error.read().decode() if error.fp else ""
-            raise RuntimeError(
-                f"vLLM returned HTTP {error.code}: {body}"
-            ) from error
+            raise RuntimeError(f"vLLM returned HTTP {error.code}: {body}") from error
         except (URLError, OSError) as error:
             raise RuntimeError(
                 f"Cannot connect to vLLM at {self._base_url}: {error}"
@@ -278,9 +268,7 @@ class RagasJudge:
             if memory is not None:
                 memory.save_cached_evaluation(
                     cache_key=cache_key,
-                    question_hash=hashlib.sha256(
-                        question.encode("utf-8")
-                    ).hexdigest(),
+                    question_hash=hashlib.sha256(question.encode("utf-8")).hexdigest(),
                     faithfulness=faithfulness,
                     answer_relevancy=answer_relevancy,
                     context_precision=context_precision,
@@ -302,9 +290,7 @@ def judge_chunk_relevance(
     expected_answer: str | None = None,
 ) -> float:
     """Convenience function to judge chunk relevance."""
-    return ragas_judge.judge_chunk_relevance(
-        question, chunk_content, expected_answer
-    )
+    return ragas_judge.judge_chunk_relevance(question, chunk_content, expected_answer)
 
 
 def judge_context_precision(
@@ -324,9 +310,7 @@ def judge_context_recall(
     expected_answer: str | None = None,
 ) -> float:
     """Convenience function to judge context recall."""
-    return ragas_judge.judge_context_recall(
-        question, retrieved_chunks, expected_answer
-    )
+    return ragas_judge.judge_context_recall(question, retrieved_chunks, expected_answer)
 
 
 def compute_cache_key_func(

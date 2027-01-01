@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
+from backend.app.cache import ResponseCache
 from backend.app.chat_limits import (
     CHAT_HISTORY_LIMIT_MESSAGE,
     get_history_limit_error,
@@ -20,7 +21,6 @@ from backend.app.schemas.chat import (
     ChatRequest,
     ChatResponse,
     DeleteResponse,
-    LatencyInfo,
     Message,
     MessageEditRequest,
     MetricsResponse,
@@ -28,12 +28,10 @@ from backend.app.schemas.chat import (
     SessionWithMessages,
 )
 from backend.app.services.evaluation_service import evaluate_message
-from backend.app.cache import ResponseCache
+from src.ragas_judge import compute_cache_key as compute_cache_key_func
 from src.ragas_judge import (
-    compute_cache_key as compute_cache_key_func,
     judge_context_precision,
     judge_context_recall,
-    ragas_judge,
 )
 
 router = APIRouter(prefix="/api", tags=["Chat"])
@@ -87,15 +85,16 @@ def _get_memory(request: Request) -> ChatMemory:
     memory = request.app.state.chat_memory
     if memory is None:
         raise HTTPException(
-            status_code=503,
-            detail="Chat memory store is not initialized."
+            status_code=503, detail="Chat memory store is not initialized."
         )
     return memory
 
 
-def _selected_llm_config(memory, request: ChatRequest, owner_user_id: str, secret_key: str):
+def _selected_llm_config(
+    memory, request: ChatRequest, owner_user_id: str, secret_key: str
+):
     if request.model and request.model.startswith(CUSTOM_MODEL_PREFIX):
-        config_id = request.model[len(CUSTOM_MODEL_PREFIX):]
+        config_id = request.model[len(CUSTOM_MODEL_PREFIX) :]
         config = memory.get_llm_profile(
             owner_user_id,
             config_id,
@@ -250,9 +249,7 @@ async def _sse_event_stream(
     session_id = request.session_id or str(uuid4())
     owner_user_id = app_request.state.current_user["user_id"]
 
-    existing = await run_in_threadpool(
-        memory.get_session, session_id, owner_user_id
-    )
+    existing = await run_in_threadpool(memory.get_session, session_id, owner_user_id)
     if existing is None:
         await run_in_threadpool(
             memory.create_session,
@@ -343,7 +340,6 @@ async def _sse_event_stream(
                 app=app_request.app,
                 user_llm_config=user_llm_config,
             ):
-
                 if latency_info is not None:
                     final_latency = latency_info
                     # A usage-metadata chunk can still carry a final content token
@@ -411,9 +407,7 @@ async def _sse_event_stream(
         "sources": sources,
         "folder_id": folder_id,
         "latency_info": final_latency,
-        "final_latency": (
-            final_latency.get("total_ms") if final_latency else None
-        ),
+        "final_latency": (final_latency.get("total_ms") if final_latency else None),
     }
     if final_latency is not None:
         await run_in_threadpool(
@@ -429,10 +423,7 @@ async def _sse_event_stream(
     existing_after = await run_in_threadpool(
         memory.get_session, session_id, owner_user_id
     )
-    if (
-        existing_after is not None
-        and existing_after["title"] == "New conversation"
-    ):
+    if existing_after is not None and existing_after["title"] == "New conversation":
         await run_in_threadpool(
             memory.update_session_title,
             session_id,
@@ -471,9 +462,7 @@ async def _sse_event_stream(
             )
 
             # Check cache first
-            cached = await run_in_threadpool(
-                memory.get_cached_evaluation, cache_key
-            )
+            cached = await run_in_threadpool(memory.get_cached_evaluation, cache_key)
 
             if cached is not None:
                 # Use cached results
@@ -601,8 +590,10 @@ async def _sse_event_stream(
                 context_precision_llm,
                 context_recall_llm,
             )
-            print(f"[DEBUG] Background evaluation saved for message {assistant_message_id}")
-        except Exception as eval_error:
+            print(
+                f"[DEBUG] Background evaluation saved for message {assistant_message_id}"
+            )
+        except Exception as eval_error:  # noqa: BLE001
             print(f"[DEBUG] Background evaluation error: {eval_error}")
 
     asyncio.create_task(_bg_evaluate())
@@ -615,10 +606,7 @@ async def chat(request: ChatRequest, app_request: Request):
     rag_service = app_request.app.state.rag_service
 
     if rag_service is None:
-        raise HTTPException(
-            status_code=503,
-            detail="RAG service is not initialized."
-        )
+        raise HTTPException(status_code=503, detail="RAG service is not initialized.")
 
     memory = _get_memory(app_request)
     owner_user_id = app_request.state.current_user["user_id"]
@@ -646,9 +634,7 @@ async def chat(request: ChatRequest, app_request: Request):
         request.message,
     )
 
-    existing = await run_in_threadpool(
-        memory.get_session, session_id, owner_user_id
-    )
+    existing = await run_in_threadpool(memory.get_session, session_id, owner_user_id)
     if existing is None:
         await run_in_threadpool(
             memory.create_session,
@@ -706,8 +692,7 @@ async def chat(request: ChatRequest, app_request: Request):
                 cache.set(cache_payload, answer, sources, latency_info)
     except Exception as error:
         raise HTTPException(
-            status_code=500,
-            detail=f"RAG execution failed: {error}"
+            status_code=500, detail=f"RAG execution failed: {error}"
         ) from error
 
     assistant_message_id = await run_in_threadpool(
@@ -735,10 +720,7 @@ async def chat(request: ChatRequest, app_request: Request):
     existing_after = await run_in_threadpool(
         memory.get_session, session_id, owner_user_id
     )
-    if (
-        existing_after is not None
-        and existing_after["title"] == "New conversation"
-    ):
+    if existing_after is not None and existing_after["title"] == "New conversation":
         await run_in_threadpool(
             memory.update_session_title,
             session_id,
@@ -756,9 +738,7 @@ async def chat(request: ChatRequest, app_request: Request):
             )
 
             # Check cache first
-            cached = await run_in_threadpool(
-                memory.get_cached_evaluation, cache_key
-            )
+            cached = await run_in_threadpool(memory.get_cached_evaluation, cache_key)
 
             if cached is not None:
                 # Use cached results
@@ -886,8 +866,10 @@ async def chat(request: ChatRequest, app_request: Request):
                 context_precision_llm,
                 context_recall_llm,
             )
-            print(f"[DEBUG] Background evaluation saved for message {assistant_message_id}")
-        except Exception as eval_error:
+            print(
+                f"[DEBUG] Background evaluation saved for message {assistant_message_id}"
+            )
+        except Exception as eval_error:  # noqa: BLE001
             print(f"[DEBUG] Background evaluation error: {eval_error}")
 
     asyncio.create_task(_bg_evaluate())
@@ -910,10 +892,7 @@ async def chat_stream(request: ChatRequest, app_request: Request):
     rag_service = app_request.app.state.rag_service
 
     if rag_service is None:
-        raise HTTPException(
-            status_code=503,
-            detail="RAG service is not initialized."
-        )
+        raise HTTPException(status_code=503, detail="RAG service is not initialized.")
 
     memory = _get_memory(app_request)
     owner_user_id = app_request.state.current_user["user_id"]
@@ -968,19 +947,36 @@ async def get_metrics(request: Request):
 
     if not evaluations:
         return MetricsResponse(
-            retrieval_metrics={},
-            ragas_metrics={},
-            total_questions=0,
-            generated_at=None
+            retrieval_metrics={}, ragas_metrics={}, total_questions=0, generated_at=None
         )
 
     total = len(evaluations)
-    faithfulness_vals = [e["faithfulness"] for e in evaluations if e.get("faithfulness") is not None]
-    answer_relevancy_vals = [e["answer_relevancy"] for e in evaluations if e.get("answer_relevancy") is not None]
-    context_precision_vals = [e["context_precision"] for e in evaluations if e.get("context_precision") is not None]
-    context_recall_vals = [e["context_recall"] for e in evaluations if e.get("context_recall") is not None]
-    context_precision_llm_vals = [e["context_precision_llm"] for e in evaluations if e.get("context_precision_llm") is not None]
-    context_recall_llm_vals = [e["context_recall_llm"] for e in evaluations if e.get("context_recall_llm") is not None]
+    faithfulness_vals = [
+        e["faithfulness"] for e in evaluations if e.get("faithfulness") is not None
+    ]
+    answer_relevancy_vals = [
+        e["answer_relevancy"]
+        for e in evaluations
+        if e.get("answer_relevancy") is not None
+    ]
+    context_precision_vals = [
+        e["context_precision"]
+        for e in evaluations
+        if e.get("context_precision") is not None
+    ]
+    context_recall_vals = [
+        e["context_recall"] for e in evaluations if e.get("context_recall") is not None
+    ]
+    context_precision_llm_vals = [
+        e["context_precision_llm"]
+        for e in evaluations
+        if e.get("context_precision_llm") is not None
+    ]
+    context_recall_llm_vals = [
+        e["context_recall_llm"]
+        for e in evaluations
+        if e.get("context_recall_llm") is not None
+    ]
 
     def avg(vals):
         return sum(vals) / len(vals) if vals else None
@@ -991,7 +987,7 @@ async def get_metrics(request: Request):
         "recall_at_k": None,
         "mrr": None,
         "hit_rate_at_k": None,
-        "note": "Retrieval metrics need ground-truth chunk IDs (not available per-chat)"
+        "note": "Retrieval metrics need ground-truth chunk IDs (not available per-chat)",
     }
 
     ragas_metrics = {
@@ -1001,7 +997,7 @@ async def get_metrics(request: Request):
         "context_recall": avg(context_recall_vals),
         "context_precision_llm": avg(context_precision_llm_vals),
         "context_recall_llm": avg(context_recall_llm_vals),
-        "note": "context_precision/context_recall need reference answers; _llm variants use LLM-as-judge"
+        "note": "context_precision/context_recall need reference answers; _llm variants use LLM-as-judge",
     }
 
     latest_created = evaluations[0]["created_at"] if evaluations else None
@@ -1010,15 +1006,13 @@ async def get_metrics(request: Request):
         retrieval_metrics=retrieval_metrics,
         ragas_metrics=ragas_metrics,
         total_questions=total,
-        generated_at=latest_created
+        generated_at=latest_created,
     )
 
 
 @router.get("/metrics/history")
 async def get_metrics_history(
-    request: Request,
-    metric_name: str | None = None,
-    limit: int = 50
+    request: Request, metric_name: str | None = None, limit: int = 50
 ):
     """Get evaluation metric snapshots for trend history."""
     memory = _get_memory(request)
@@ -1049,17 +1043,12 @@ async def get_metrics_by_source(request: Request):
 
 
 @router.post("/eval/run")
-async def run_evaluation(
-    background_tasks,
-    retrieval_only: bool = False
-):
+async def run_evaluation(background_tasks, retrieval_only: bool = False):
 
     import subprocess
     import sys
 
-    cmd = [
-        sys.executable, "scripts/eval_ci.py"
-    ]
+    cmd = [sys.executable, "scripts/eval_ci.py"]
 
     if retrieval_only:
         cmd.append("--retrieval-only")
@@ -1068,7 +1057,7 @@ async def run_evaluation(
 
     return {
         "message": "Evaluation started in background",
-        "retrieval_only": retrieval_only
+        "retrieval_only": retrieval_only,
     }
 
 
@@ -1105,10 +1094,7 @@ async def get_session(session_id: str, request: Request):
         owner_user_id,
     )
     if session is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Session not found."
-        )
+        raise HTTPException(status_code=404, detail="Session not found.")
 
     messages = await run_in_threadpool(
         memory.get_messages,
@@ -1169,18 +1155,15 @@ async def edit_session_message(
         owner_user_id,
     )
     projected_messages = [
-        {**message, "content": content}
-        if message["id"] == message_id
-        else message
+        {**message, "content": content} if message["id"] == message_id else message
         for message in messages
     ]
-    if (
-        get_history_limit_status(messages)["history_limit_reached"]
-        or get_history_limit_error(
-            projected_messages,
-            content,
-            adds_turn=False,
-        )
+    if get_history_limit_status(messages)[
+        "history_limit_reached"
+    ] or get_history_limit_error(
+        projected_messages,
+        content,
+        adds_turn=False,
     ):
         raise HTTPException(
             status_code=409,
@@ -1215,10 +1198,7 @@ async def delete_session(session_id: str, request: Request):
         owner_user_id,
     )
     if session is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Session not found."
-        )
+        raise HTTPException(status_code=404, detail="Session not found.")
 
     deleted_messages = await run_in_threadpool(
         memory.delete_session,

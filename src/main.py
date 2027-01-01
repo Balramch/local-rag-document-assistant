@@ -1,4 +1,3 @@
-
 from src.ingestion import DocumentIngestion
 from src.rag import RAGApplication
 
@@ -29,7 +28,6 @@ def main():
     source = None
 
     while True:
-
         question = input("\nYou: ").strip()
 
         if question.lower() in ["exit", "quit"]:
@@ -41,7 +39,6 @@ def main():
 
         # Change retrieval mode
         if question.startswith("/mode "):
-
             search_mode = question.split(" ", 1)[1].strip()
 
             if search_mode not in ["mmr", "similarity"]:
@@ -54,23 +51,15 @@ def main():
 
         # Filter by document source
         if question.startswith("/source "):
-
             selected_source = question.split(" ", 1)[1].strip()
 
-            source = (
-                None if selected_source.lower() == "all"
-                else selected_source
-            )
+            source = None if selected_source.lower() == "all" else selected_source
 
             print(f"[INFO] Source filter: {source or 'All documents'}")
             continue
 
         # Ask RAG
-        answer, documents = rag.ask(
-            question,
-            source=source,
-            search_mode=search_mode
-        )
+        answer, _documents = rag.ask(question, source=source, search_mode=search_mode)
 
         print("\nAssistant:")
         print(answer)
@@ -78,7 +67,6 @@ def main():
         print("\nReranked Sources:")
 
         for score, doc in rag.last_results:
-
             print(f"Reranker score: {float(score):.4f}")
             print(f"Source: {doc.metadata.get('source')}")
             print(f"Content: {doc.page_content[:200]}")

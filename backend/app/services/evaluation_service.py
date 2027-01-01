@@ -1,4 +1,3 @@
-
 """Real-time per-message Ragas evaluation service.
 
 Evaluates individual chat responses using vLLM (OpenAI-compatible API) as the
@@ -6,20 +5,15 @@ evaluator LLM. Computes faithfulness and answer_relevancy scores.
 """
 
 from __future__ import annotations
-import os
+
 import json
+import os
 import re
 import urllib.request
 from urllib.error import HTTPError, URLError
 
-VLLM_BASE_URL = os.getenv(
-    "VLLM_BASE_URL",
-    "http://127.0.0.1:8000"
-)
-EVALUATOR_MODEL = os.getenv(
-    "EVALUATOR_MODEL",
-    "Qwen/Qwen3-8B"
-)
+VLLM_BASE_URL = os.getenv("VLLM_BASE_URL", "http://127.0.0.1:8000")
+EVALUATOR_MODEL = os.getenv("EVALUATOR_MODEL", "Qwen/Qwen3-8B")
 
 
 class RagasEvaluator:
@@ -34,9 +28,7 @@ class RagasEvaluator:
         data = json.dumps(
             {
                 "model": self._model,
-                "messages": [
-                    {"role": "user", "content": prompt}
-                ],
+                "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0,
                 "stream": False,
             }
@@ -52,9 +44,7 @@ class RagasEvaluator:
                 result = json.loads(resp.read().decode())
         except HTTPError as error:
             body = error.read().decode() if error.fp else ""
-            raise RuntimeError(
-                f"vLLM returned HTTP {error.code}: {body}"
-            ) from error
+            raise RuntimeError(f"vLLM returned HTTP {error.code}: {body}") from error
         except (URLError, OSError) as error:
             raise RuntimeError(
                 f"Cannot connect to vLLM at {self._base_url}: {error}"
@@ -115,7 +105,7 @@ class RagasEvaluator:
             if match:
                 val = float(match.group(1))
                 return max(0.0, min(1.0, val))
-        except Exception:
+        except Exception:  # noqa: S110, BLE001
             pass
         return None
 

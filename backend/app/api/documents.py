@@ -1,10 +1,9 @@
-
 import asyncio
 import logging
 import shutil
 import uuid
-from threading import Lock
 from pathlib import Path
+from threading import Lock
 
 from fastapi import (
     APIRouter,
@@ -19,8 +18,6 @@ from starlette.concurrency import run_in_threadpool
 
 from backend.app.api.chat import _get_memory
 from backend.app.document_access import get_owned_documents
-from backend.app.services.rag_service import RAGService
-
 
 router = APIRouter(prefix="/api")
 
@@ -80,9 +77,7 @@ def _legacy_document_pages(ingestion, source: str) -> list[dict]:
                 metadata.get("page"),
                 content,
             )
-            for index, (content, metadata) in enumerate(
-                zip(documents, metadatas)
-            )
+            for index, (content, metadata) in enumerate(zip(documents, metadatas))
             if content and metadata
         ),
         key=lambda item: (item[0], item[1]),
@@ -110,10 +105,12 @@ def _limit_preview_pages(pages: list[dict]) -> tuple[list[dict], bool]:
         content = page["content"]
         preview_content = content[:remaining]
         if preview_content:
-            preview_pages.append({
-                "page": page.get("page"),
-                "content": preview_content,
-            })
+            preview_pages.append(
+                {
+                    "page": page.get("page"),
+                    "content": preview_content,
+                }
+            )
         remaining -= len(preview_content)
 
         if len(preview_content) < len(content):
@@ -197,11 +194,7 @@ async def preview_document(document_id: str, request: Request):
 
     documents = await _list_owned_documents(request)
     document = next(
-        (
-            item
-            for item in documents
-            if item.get("document_id") == document_id
-        ),
+        (item for item in documents if item.get("document_id") == document_id),
         None,
     )
     if document is None:
@@ -364,8 +357,8 @@ async def serve_document_file(document_id: str, request: Request):
 @router.post("/documents/upload")
 async def upload_document(
     request: Request,
-    file: UploadFile = File(...),
-    folder_id: str | None = Form(None)
+    file: UploadFile = File(...),  # noqa: B008
+    folder_id: str | None = Form(None),
 ):
 
     if not file.filename:
@@ -426,12 +419,9 @@ async def upload_document(
     ownership_added = False
 
     try:
-
         # Save the upload in chunks to enforce the size limit.
         with file_path.open("wb") as destination:
-
             while True:
-
                 chunk = await file.read(1024 * 1024)
 
                 if not chunk:
@@ -505,10 +495,7 @@ async def upload_document(
         raise
 
     except Exception as exc:
-
-        logger.exception(
-            "Document upload failed."
-        )
+        logger.exception("Document upload failed.")
 
         if ownership_added:
             await run_in_threadpool(
@@ -576,7 +563,6 @@ async def _index_document_background(
         )
 
     except Exception as exc:
-
         logger.exception(
             "Background indexing failed for upload %s.",
             upload_id,
@@ -588,20 +574,16 @@ async def _index_document_background(
         )
         # Clean up ownership and files on failure.
         try:
-
             await run_in_threadpool(
                 memory.remove_document_owner,
                 document_id,
                 owner_user_id,
             )
-        except Exception:
-
+        except Exception:  # noqa: S110, BLE001
             pass
         try:
-
             shutil.rmtree(Path(file_path).parent, ignore_errors=True)
-        except Exception:
-
+        except Exception:  # noqa: S110, BLE001
             pass
 
 
@@ -656,10 +638,7 @@ async def delete_document(
         }
 
     except Exception as exc:
-
-        logger.exception(
-            "Document deletion failed."
-        )
+        logger.exception("Document deletion failed.")
 
         raise HTTPException(
             status_code=500,
@@ -670,6 +649,7 @@ async def delete_document(
 # ------------------------------------------------------------------
 # Folder Management
 # ------------------------------------------------------------------
+
 
 @router.get("/folders")
 async def list_folders(request: Request):
@@ -807,9 +787,7 @@ async def delete_folder(request: Request, folder_id: str):
         raise HTTPException(status_code=404, detail="Folder not found.")
 
     folder_documents = [
-        document
-        for document in documents
-        if document.get("folder_id") == folder_id
+        document for document in documents if document.get("folder_id") == folder_id
     ]
     deleted_documents = 0
 
@@ -857,10 +835,7 @@ async def get_folder_documents(request: Request, folder_id: str):
         raise HTTPException(status_code=404, detail="Folder not found.")
 
     # Filter by folder_id
-    folder_documents = [
-        d for d in documents
-        if d.get("folder_id") == folder_id
-    ]
+    folder_documents = [d for d in documents if d.get("folder_id") == folder_id]
 
     return {
         "folder_id": folder_id,

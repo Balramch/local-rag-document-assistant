@@ -6,10 +6,9 @@ Detects the language of input text to apply appropriate processing:
 - Chunking separator selection
 """
 
-from typing import Optional
-
 try:
-    from langdetect import detect, DetectorFactory
+    from langdetect import DetectorFactory, detect
+
     HAS_LANGDETECT = True
     # Set seed for deterministic detection
     DetectorFactory.seed = 0
@@ -19,14 +18,14 @@ except ImportError:
 
 # Map langdetect codes to our internal language tags
 LANGUAGE_MAP = {
-    "ne": "ne",       # Nepali
-    "en": "en",       # English
-    "hi": "hi",       # Hindi (shares Devanagari script)
-    "mr": "mr",       # Marathi (shares Devanagari script)
-    "sa": "sa",       # Sanskrit (shares Devanagari script)
-    "bn": "bn",       # Bengali
-    "gu": "gu",       # Gujarati
-    "or": "or",       # Odia
+    "ne": "ne",  # Nepali
+    "en": "en",  # English
+    "hi": "hi",  # Hindi (shares Devanagari script)
+    "mr": "mr",  # Marathi (shares Devanagari script)
+    "sa": "sa",  # Sanskrit (shares Devanagari script)
+    "bn": "bn",  # Bengali
+    "gu": "gu",  # Gujarati
+    "or": "or",  # Odia
 }
 
 # Languages that use Devanagari script
@@ -44,7 +43,7 @@ def detect_language(text: str) -> str:
 
     if not HAS_LANGDETECT:
         # Fallback: check for Devanagari script characters
-        devanagari_chars = sum(1 for c in text if "\u0900" <= c <= "\u097F")
+        devanagari_chars = sum(1 for c in text if "\u0900" <= c <= "\u097f")
         if devanagari_chars > len(text) * 0.3:
             return "ne"  # Assume Nepali if mostly Devanagari
         return "en"
@@ -52,9 +51,9 @@ def detect_language(text: str) -> str:
     try:
         lang = detect(text)
         return LANGUAGE_MAP.get(lang, "en")
-    except Exception:
+    except Exception:  # noqa: BLE001
         # Fallback: check for Devanagari script characters
-        devanagari_chars = sum(1 for c in text if "\u0900" <= c <= "\u097F")
+        devanagari_chars = sum(1 for c in text if "\u0900" <= c <= "\u097f")
         if devanagari_chars > len(text) * 0.3:
             return "ne"
         return "en"
@@ -69,20 +68,35 @@ def get_chunk_separators(lang_code: str = "en") -> list:
     """Get appropriate text chunk separators for a language."""
     if is_devanagari_language(lang_code):
         return [
-            "\n\n", "\n", "।", "। ", "॥", "॥ ",
-            "।", "॥",
-            " ", "",
+            "\n\n",
+            "\n",
+            "।",
+            "। ",
+            "॥",
+            "॥ ",
+            "।",
+            "॥",
+            " ",
+            "",
         ]
     return [
-        "\n\n", "\n", ". ", ". ", "! ", "? ",
-        ".", "!", "?",
-        " ", "",
+        "\n\n",
+        "\n",
+        ". ",
+        ". ",
+        "! ",
+        "? ",
+        ".",
+        "!",
+        "?",
+        " ",
+        "",
     ]
 
 
 def should_use_reranker(lang_code: str) -> bool:
     """Check if reranking should be used for a language.
-    
+
     The cross-encoder reranker models are primarily English-trained.
     For non-English languages, skipping reranking may give better results.
     """

@@ -23,18 +23,17 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Ensure project root is on sys.path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.ingestion import DocumentIngestion
-from src.rag import RAGApplication
-from src.metrics import evaluate_dataset
 from src.dataset import EvaluationDataset
+from src.ingestion import DocumentIngestion
+from src.metrics import evaluate_dataset
+from src.rag import RAGApplication
 from src.ragas_judge import judge_context_precision, judge_context_recall
-
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -50,6 +49,7 @@ OUTPUT_DIR = Path("evaluation")
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def load_baseline(baseline_file: Path) -> dict | None:
     """Load stored baseline metrics. Returns None if not found."""
@@ -67,9 +67,7 @@ def save_baseline(baseline_file: Path, metrics: dict) -> None:
 
 
 def check_regression(
-    current: dict,
-    baseline: dict,
-    threshold: float
+    current: dict, baseline: dict, threshold: float
 ) -> tuple[bool, list[str]]:
     """
     Compare current metrics against baseline.
@@ -104,11 +102,8 @@ def check_regression(
 # Evaluation
 # ---------------------------------------------------------------------------
 
-def run_retrieval_evaluation(
-    test_cases: list[dict],
-    vector_store,
-    k: int = 4
-) -> dict:
+
+def run_retrieval_evaluation(test_cases: list[dict], vector_store, k: int = 4) -> dict:
     """Run retrieval evaluation using src/metrics.py.
 
     Also computes LLM-as-judge context_precision and context_recall
@@ -117,12 +112,9 @@ def run_retrieval_evaluation(
     """
 
     # Build a lookup from document content to ChromaDB ID
-    all_records = vector_store.get(
-        include=["documents", "metadatas"]
-    )
+    all_records = vector_store.get(include=["documents", "metadatas"])
     all_ids = all_records.get("ids", [])
     all_docs = all_records.get("documents", [])
-    all_metadatas = all_records.get("metadatas", [])
 
     # Map content -> chroma_id (first match wins)
     content_to_id: dict[str, str] = {}
@@ -139,8 +131,7 @@ def run_retrieval_evaluation(
 
         # Use similarity search for retrieval evaluation
         results = vector_store.similarity_search_with_relevance_scores(
-            query=question,
-            k=k
+            query=question, k=k
         )
         retrieved_docs = [doc for doc, score in results if score >= 0.20]
 
@@ -158,9 +149,7 @@ def run_retrieval_evaluation(
 
     # Compute traditional retrieval metrics
     result = evaluate_dataset(
-        test_cases=test_cases,
-        retrieval_results=retrieval_results,
-        k=k
+        test_cases=test_cases, retrieval_results=retrieval_results, k=k
     )
 
     # Compute LLM-as-judge context_precision and context_recall
@@ -175,12 +164,8 @@ def run_retrieval_evaluation(
         chunk_contents = retrieved_chunks_by_question.get(question_id, [])
 
         if chunk_contents:
-            cp = judge_context_precision(
-                question, chunk_contents, expected_answer
-            )
-            cr = judge_context_recall(
-                question, chunk_contents, expected_answer
-            )
+            cp = judge_context_precision(question, chunk_contents, expected_answer)
+            cr = judge_context_recall(question, chunk_contents, expected_answer)
             context_precisions.append(cp)
             context_recalls.append(cr)
         else:
@@ -188,12 +173,10 @@ def run_retrieval_evaluation(
             context_recalls.append(0.0)
 
     avg_context_precision = (
-        sum(context_precisions) / len(context_precisions)
-        if context_precisions else 0.0
+        sum(context_precisions) / len(context_precisions) if context_precisions else 0.0
     )
     avg_context_recall = (
-        sum(context_recalls) / len(context_recalls)
-        if context_recalls else 0.0
+        sum(context_recalls) / len(context_recalls) if context_recalls else 0.0
     )
 
     # Add LLM-as-judge metrics to averages
@@ -204,16 +187,16 @@ def run_retrieval_evaluation(
     for i, test_case in enumerate(test_cases):
         question_id = test_case["id"]
         if i < len(context_precisions):
-            result["individual_results"][i]["context_precision_llm"] = context_precisions[i]
+            result["individual_results"][i]["context_precision_llm"] = (
+                context_precisions[i]
+            )
             result["individual_results"][i]["context_recall_llm"] = context_recalls[i]
 
     return result
 
 
 def run_ragas_evaluation(
-    test_cases: list[dict],
-    rag_app: RAGApplication,
-    max_questions: int = 10
+    test_cases: list[dict], rag_app: RAGApplication, max_questions: int = 10
 ) -> dict | None:
     """Run Ragas evaluation (faithfulness, answer_relevancy, context_precision, context_recall).
 
@@ -224,15 +207,16 @@ def run_ragas_evaluation(
     try:
         import asyncio
 
-        from evaluation.ragas_config import (
-            get_evaluator_llm,
-            get_evaluator_embeddings,
-        )
         from ragas.metrics.collections import (
-            Faithfulness,
             AnswerRelevancy,
             ContextPrecisionWithReference,
             ContextRecall,
+            Faithfulness,
+        )
+
+        from evaluation.ragas_config import (
+            get_evaluator_embeddings,
+            get_evaluator_llm,
         )
 
         llm = get_evaluator_llm()
@@ -255,21 +239,21 @@ def run_ragas_evaluation(
             reference = test_case.get("expected_answer", "")
 
             answer, documents, _ = rag_app.ask(
-                question=question,
-                source=test_case.get("source"),
-                search_mode="mmr"
+                question=question, source=test_case.get("source"), search_mode="mmr"
             )
 
             contexts = [doc.page_content for doc in documents]
 
-            records.append({
-                "user_input": question,
-                "response": answer,
-                "retrieved_contexts": contexts,
-                "reference": reference,
-                "question_id": test_case["id"],
-                "question": question,
-            })
+            records.append(
+                {
+                    "user_input": question,
+                    "response": answer,
+                    "retrieved_contexts": contexts,
+                    "reference": reference,
+                    "question_id": test_case["id"],
+                    "question": question,
+                }
+            )
 
         # Score all metrics in a single async event loop
         async def score_all():
@@ -293,13 +277,10 @@ def run_ragas_evaluation(
                                 user_input=record["user_input"],
                                 response=record["response"],
                             )
-                        elif metric_name == "context_precision":
-                            result = await metric.ascore(
-                                user_input=record["user_input"],
-                                reference=record["reference"],
-                                retrieved_contexts=record["retrieved_contexts"],
-                            )
-                        elif metric_name == "context_recall":
+                        elif (
+                            metric_name == "context_precision"
+                            or metric_name == "context_recall"
+                        ):
                             result = await metric.ascore(
                                 user_input=record["user_input"],
                                 reference=record["reference"],
@@ -309,7 +290,7 @@ def run_ragas_evaluation(
                             continue
 
                         result_record["scores"][metric_name] = float(result.value)
-                    except Exception as exc:  # noqa: BLE001
+                    except Exception:  # noqa: BLE001
                         result_record["scores"][metric_name] = None
 
                 results.append(result_record)
@@ -342,6 +323,7 @@ def run_ragas_evaluation(
 # Main
 # ---------------------------------------------------------------------------
 
+
 def main() -> int:
 
     parser = argparse.ArgumentParser(
@@ -350,35 +332,33 @@ def main() -> int:
     parser.add_argument(
         "--retrieval-only",
         action="store_true",
-        help="Run retrieval metrics only (skip Ragas)"
+        help="Run retrieval metrics only (skip Ragas)",
     )
     parser.add_argument(
-        "--skip-ragas",
-        action="store_true",
-        help="Skip Ragas evaluation entirely"
+        "--skip-ragas", action="store_true", help="Skip Ragas evaluation entirely"
     )
     parser.add_argument(
         "--max-questions",
         type=int,
         default=3,
-        help="Max questions for CI speed (default: 3)"
+        help="Max questions for CI speed (default: 3)",
     )
     parser.add_argument(
         "--baseline-file",
         type=Path,
         default=DEFAULT_BASELINE_FILE,
-        help="Path to baseline JSON file"
+        help="Path to baseline JSON file",
     )
     parser.add_argument(
         "--threshold",
         type=float,
         default=DEFAULT_REGRESSION_THRESHOLD,
-        help="Max allowed regression fraction (default: 0.05)"
+        help="Max allowed regression fraction (default: 0.05)",
     )
     parser.add_argument(
         "--update-baseline",
         action="store_true",
-        help="Update baseline with current metrics (no regression check)"
+        help="Update baseline with current metrics (no regression check)",
     )
     args = parser.parse_args()
 
@@ -404,8 +384,10 @@ def main() -> int:
     print(f"[INFO] Loaded {len(test_cases)} test cases")
 
     # Limit questions for CI speed
-    eval_cases = test_cases[:args.max_questions]
-    print(f"[INFO] Evaluating {len(eval_cases)} questions (max_questions={args.max_questions})")
+    eval_cases = test_cases[: args.max_questions]
+    print(
+        f"[INFO] Evaluating {len(eval_cases)} questions (max_questions={args.max_questions})"
+    )
 
     # ------------------------------------------------------------------
     # 3. Run retrieval evaluation
@@ -424,7 +406,9 @@ def main() -> int:
     if not args.retrieval_only and not args.skip_ragas:
         print("\n[INFO] Running Ragas evaluation (subset for CI speed)...", flush=True)
         rag_app = RAGApplication(vector_store)
-        ragas_results = run_ragas_evaluation(eval_cases, rag_app, max_questions=args.max_questions)
+        ragas_results = run_ragas_evaluation(
+            eval_cases, rag_app, max_questions=args.max_questions
+        )
 
         if ragas_results:
             print("\n---------- RAGAS METRICS ----------")
@@ -438,7 +422,7 @@ def main() -> int:
     # 5. Build combined report
     # ------------------------------------------------------------------
     report = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "test_dataset": str(DEFAULT_TEST_DATASET),
         "total_questions": len(test_cases),
         "retrieval_metrics": retrieval_results,

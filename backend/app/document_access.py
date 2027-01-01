@@ -25,9 +25,7 @@ async def _ensure_legacy_ownership(
         )
         if migrate_legacy_document_ids is not None:
             await run_in_threadpool(migrate_legacy_document_ids)
-    first_admin_user_id = await run_in_threadpool(
-        memory.get_first_admin_user_id
-    )
+    first_admin_user_id = await run_in_threadpool(memory.get_first_admin_user_id)
     if first_admin_user_id is not None:
         await run_in_threadpool(
             memory.claim_unowned_knowledge,
@@ -52,9 +50,7 @@ async def get_owned_documents(
         await run_in_threadpool(memory.get_owned_document_ids, owner_user_id)
     )
     return [
-        document
-        for document in documents
-        if document.get("document_id") in owned_ids
+        document for document in documents if document.get("document_id") in owned_ids
     ]
 
 

@@ -9,13 +9,11 @@ wrapped with ``run_in_threadpool`` by the API layer (see
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Iterator, Optional
 from uuid import uuid4
-
-import os
 
 # Default DB lives at the project root next to chroma_db/. Override with
 # CHAT_HISTORY_DB_PATH if you need a different location.
@@ -23,19 +21,19 @@ DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "chat_history.db"
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class ChatMemory:
     """Persistent chat sessions and messages stored in SQLite."""
 
-    def __init__(self, db_path: Optional[Path | str] = None) -> None:
+    def __init__(self, db_path: Path | str | None = None) -> None:
         self.db_path = Path(db_path) if db_path is not None else DEFAULT_DB_PATH
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
         # In-memory cache for ownership migration flag so we don't hit the DB
         # on every document list request after migration is complete.
-        self._ownership_migrated_cache: Optional[bool] = None
+        self._ownership_migrated_cache: bool | None = None
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -115,9 +113,7 @@ class ChatMemory:
                 """
             )
             try:
-                conn.execute(
-                    "ALTER TABLE sessions ADD COLUMN owner_user_id TEXT"
-                )
+                conn.execute("ALTER TABLE sessions ADD COLUMN owner_user_id TEXT")
             except sqlite3.OperationalError:
                 pass
             conn.execute(
@@ -173,9 +169,7 @@ class ChatMemory:
 
             # Migration: add source column to message_evaluations if it doesn't exist
             try:
-                conn.execute(
-                    "ALTER TABLE message_evaluations ADD COLUMN source TEXT"
-                )
+                conn.execute("ALTER TABLE message_evaluations ADD COLUMN source TEXT")
                 conn.commit()
             except sqlite3.OperationalError:
                 pass  # Column already exists
@@ -535,7 +529,9 @@ class ChatMemory:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             # Decrypted key - only for internal use, never return to client
-            "_api_key": decrypt_secret(secret_key, row["api_key_encrypted"]) if secret_key else None,
+            "_api_key": decrypt_secret(secret_key, row["api_key_encrypted"])
+            if secret_key
+            else None,
         }
 
     def delete_llm_config(self, user_id: str) -> bool:
@@ -985,11 +981,9 @@ class ChatMemory:
         self,
         session_id: str,
         owner_user_id: str | None = None,
-    ) -> Optional[dict]:
+    ) -> dict | None:
         with self._connect() as conn:
-            owner_filter = (
-                " AND owner_user_id = ?" if owner_user_id is not None else ""
-            )
+            owner_filter = " AND owner_user_id = ?" if owner_user_id is not None else ""
             params = (
                 (session_id, owner_user_id)
                 if owner_user_id is not None
@@ -1069,7 +1063,9 @@ class ChatMemory:
             ).fetchone()
             if session is None:
                 return 0
-            cursor = conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+            cursor = conn.execute(
+                "DELETE FROM messages WHERE session_id = ?", (session_id,)
+            )
             deleted_messages = cursor.rowcount
             conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
             conn.commit()
@@ -1084,7 +1080,7 @@ class ChatMemory:
         session_id: str,
         role: str,
         content: str,
-        message_id: Optional[str] = None,
+        message_id: str | None = None,
         reply_to: str | None = None,
         document_language: str | None = None,
     ) -> str:
@@ -1097,7 +1093,15 @@ class ChatMemory:
                     (id, session_id, role, content, created_at, reply_to, document_language)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (message_id, session_id, role, content, now, reply_to, document_language),
+                (
+                    message_id,
+                    session_id,
+                    role,
+                    content,
+                    now,
+                    reply_to,
+                    document_language,
+                ),
             )
             conn.execute(
                 "UPDATE sessions SET updated_at = ? WHERE session_id = ?",
@@ -1283,10 +1287,17 @@ class ChatMemory:
                         else None
                     ),
                 }
-                if any(row[col] is not None
-                       for col in ("faithfulness", "answer_relevancy",
-                                   "context_precision", "context_recall",
-                                   "input_tokens", "output_tokens"))
+                if any(
+                    row[col] is not None
+                    for col in (
+                        "faithfulness",
+                        "answer_relevancy",
+                        "context_precision",
+                        "context_recall",
+                        "input_tokens",
+                        "output_tokens",
+                    )
+                )
                 else None,
             }
             for row in rows
@@ -1313,7 +1324,9 @@ class ChatMemory:
         tokens_estimated: bool | None = None,
     ) -> None:
         now = _now()
-        print(f"[DEBUG] save_evaluation called: message_id={message_id}, faithfulness={faithfulness}, answer_relevancy={answer_relevancy}, context_precision={context_precision}, context_recall={context_recall}, context_precision_llm={context_precision_llm}, context_recall_llm={context_recall_llm}, latency_ms={latency_ms}, input_tokens={input_tokens}, output_tokens={output_tokens}, source={source}, folder_id={folder_id}")
+        print(
+            f"[DEBUG] save_evaluation called: message_id={message_id}, faithfulness={faithfulness}, answer_relevancy={answer_relevancy}, context_precision={context_precision}, context_recall={context_recall}, context_precision_llm={context_precision_llm}, context_recall_llm={context_recall_llm}, latency_ms={latency_ms}, input_tokens={input_tokens}, output_tokens={output_tokens}, source={source}, folder_id={folder_id}"
+        )
         with self._connect() as conn:
             conn.execute(
                 """
@@ -1342,7 +1355,9 @@ class ChatMemory:
                 ),
             )
             conn.commit()
-        print(f"[DEBUG] save_evaluation completed: message_id={message_id}, source={source}, folder_id={folder_id}")
+        print(
+            f"[DEBUG] save_evaluation completed: message_id={message_id}, source={source}, folder_id={folder_id}"
+        )
 
     def save_token_usage(
         self,
@@ -1373,17 +1388,13 @@ class ChatMemory:
                     latency_ms,
                     input_tokens,
                     output_tokens,
-                    (
-                        int(tokens_estimated)
-                        if tokens_estimated is not None
-                        else None
-                    ),
+                    (int(tokens_estimated) if tokens_estimated is not None else None),
                     message_id,
                 ),
             )
             conn.commit()
 
-    def get_evaluation(self, message_id: str) -> Optional[dict]:
+    def get_evaluation(self, message_id: str) -> dict | None:
         with self._connect() as conn:
             row = conn.execute(
                 """
@@ -1728,16 +1739,23 @@ class ChatMemory:
 
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            owner_clause = " AND owner_user_id IS ?" if owner_user_id is None else " AND owner_user_id = ?"
+            owner_clause = (
+                " AND owner_user_id IS ?"
+                if owner_user_id is None
+                else " AND owner_user_id = ?"
+            )
             folder_params = (
                 (folder_id, owner_user_id)
                 if owner_user_id is not None
                 else (folder_id, None)
             )
-            if conn.execute(
-                f"SELECT 1 FROM document_folders WHERE folder_id = ?{owner_clause}",
-                folder_params,
-            ).fetchone() is None:
+            if (
+                conn.execute(
+                    f"SELECT 1 FROM document_folders WHERE folder_id = ?{owner_clause}",
+                    folder_params,
+                ).fetchone()
+                is None
+            ):
                 conn.rollback()
                 return False
             if parent_folder_id is not None:
@@ -1762,7 +1780,7 @@ class ChatMemory:
             conn.execute(
                 f"""
                 UPDATE document_folders
-                SET {', '.join(updates)}
+                SET {", ".join(updates)}
                 WHERE folder_id = ?{owner_clause}
                 """,
                 params,
@@ -1777,16 +1795,23 @@ class ChatMemory:
     ) -> dict:
         """Delete a folder record while preserving its child folders."""
         with self._connect() as conn:
-            owner_clause = " AND owner_user_id IS ?" if owner_user_id is None else " AND owner_user_id = ?"
+            owner_clause = (
+                " AND owner_user_id IS ?"
+                if owner_user_id is None
+                else " AND owner_user_id = ?"
+            )
             folder_params = (
                 (folder_id, owner_user_id)
                 if owner_user_id is not None
                 else (folder_id, None)
             )
-            if conn.execute(
-                f"SELECT 1 FROM document_folders WHERE folder_id = ?{owner_clause}",
-                folder_params,
-            ).fetchone() is None:
+            if (
+                conn.execute(
+                    f"SELECT 1 FROM document_folders WHERE folder_id = ?{owner_clause}",
+                    folder_params,
+                ).fetchone()
+                is None
+            ):
                 return {"folder_id": None}
             conn.execute(
                 """
@@ -1798,7 +1823,7 @@ class ChatMemory:
 
             # Delete child folders (set their parent to null)
             conn.execute(
-                f"""
+                """
                 UPDATE document_folders SET parent_folder_id = NULL
                 WHERE parent_folder_id = ? AND owner_user_id IS ?
                 """,
@@ -1873,8 +1898,6 @@ class ChatMemory:
         context_recall_llm: float | None,
     ) -> None:
         """Save or update cached evaluation results."""
-        from uuid import uuid4
-        import hashlib
 
         now = _now()
         with self._connect() as conn:
@@ -1942,12 +1965,13 @@ class ChatMemory:
     def get_cache_stats(self) -> dict:
         """Get cache statistics."""
         with self._connect() as conn:
-            total = conn.execute(
-                "SELECT COUNT(*) FROM evaluation_cache"
-            ).fetchone()[0]
-            total_hits = conn.execute(
-                "SELECT SUM(hit_count) FROM evaluation_cache"
-            ).fetchone()[0] or 0
+            total = conn.execute("SELECT COUNT(*) FROM evaluation_cache").fetchone()[0]
+            total_hits = (
+                conn.execute("SELECT SUM(hit_count) FROM evaluation_cache").fetchone()[
+                    0
+                ]
+                or 0
+            )
             cached_questions = conn.execute(
                 "SELECT COUNT(DISTINCT question_hash) FROM evaluation_cache"
             ).fetchone()[0]

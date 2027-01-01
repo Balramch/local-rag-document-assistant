@@ -4,7 +4,6 @@ from config import (
     estimate_tokens,
 )
 
-
 CHAT_HISTORY_LIMIT_MESSAGE = (
     "This chat has reached its memory limit. Start a new chat to continue."
 )

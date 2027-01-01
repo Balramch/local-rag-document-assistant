@@ -70,7 +70,11 @@ async def save_llm_config(request: Request):
         )
 
     # Get SECRET_KEY for encryption
-    secret_key = request.app.state.secret_key if hasattr(request.app.state, "secret_key") else "default-secret-change-me"
+    secret_key = (
+        request.app.state.secret_key
+        if hasattr(request.app.state, "secret_key")
+        else "default-secret-change-me"
+    )
 
     try:
         result = memory.save_llm_profile(
@@ -84,7 +88,7 @@ async def save_llm_config(request: Request):
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise HTTPException(
             status_code=500,
             detail=f"Failed to save LLM config: {exc}",

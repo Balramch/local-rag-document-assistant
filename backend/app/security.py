@@ -4,13 +4,13 @@ import secrets
 
 from cryptography.fernet import Fernet
 
-
 PASSWORD_ITERATIONS = 600_000
 
 
 def _get_fernet(secret_key: str) -> Fernet:
     """Derive a Fernet key from the app SECRET_KEY."""
     from hashlib import sha256
+
     key = sha256(secret_key.encode("utf-8")).digest()
     return Fernet(__import__("base64").urlsafe_b64encode(key))
 
@@ -48,7 +48,7 @@ def verify_password(password: str, stored_hash: str) -> bool:
             bytes.fromhex(salt_hex),
             int(iterations),
         )
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return False
 
     return hmac.compare_digest(actual_digest, expected_digest)

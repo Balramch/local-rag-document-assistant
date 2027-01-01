@@ -1,6 +1,6 @@
 import os
-from contextlib import asynccontextmanager
 import time
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -8,29 +8,29 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from src.ingestion import DocumentIngestion
-from src.rag import RAGApplication
-from config import config, reload as config_reload
-
-from backend.app.api.auth import router as auth_router, require_admin
+from backend.app.api.auth import require_admin
+from backend.app.api.auth import router as auth_router
 from backend.app.api.cache import router as cache_router
 from backend.app.api.chat import router as chat_router
+from backend.app.api.documents import router as documents_router
 from backend.app.api.llm_config import router as llm_config_router
 from backend.app.api.models import router as models_router
-from backend.app.api.documents import router as documents_router
 from backend.app.api.users import router as users_router
-from backend.app.services.rag_service import RAGService
-from backend.app.memory import ChatMemory
 from backend.app.cache import ResponseCache
-from backend.app.security import hash_auth_token
+from backend.app.memory import ChatMemory
 from backend.app.metrics import (
-    HTTP_REQUESTS_TOTAL,
     HTTP_REQUEST_DURATION_SECONDS,
-    prometheus_output,
+    HTTP_REQUESTS_TOTAL,
     _counter,
     _histogram,
-    track_http_request,
+    prometheus_output,
 )
+from backend.app.security import hash_auth_token
+from backend.app.services.rag_service import RAGService
+from config import config
+from config import reload as config_reload
+from src.ingestion import DocumentIngestion
+from src.rag import RAGApplication
 
 
 @asynccontextmanager
@@ -53,36 +53,38 @@ async def lifespan(app: FastAPI):
 
     print("[STARTUP] Initializing chat memory (SQLite)...")
 
-    chat_memory = ChatMemory(
-        db_path=os.getenv("CHAT_HISTORY_DB_PATH")
-    )
+    chat_memory = ChatMemory(db_path=os.getenv("CHAT_HISTORY_DB_PATH"))
     app.state.chat_memory = chat_memory
 
     # In-memory response cache (replaces Redis for local/single-instance use).
     # Disabled when ENABLE_RESPONSE_CACHE != "true".
-    response_cache = ResponseCache(
-        ttl_seconds=int(os.getenv("RESPONSE_CACHE_TTL", "3600")),
-    ) if os.getenv("ENABLE_RESPONSE_CACHE", "false").lower() == "true" else None
+    response_cache = (
+        ResponseCache(
+            ttl_seconds=int(os.getenv("RESPONSE_CACHE_TTL", "3600")),
+        )
+        if os.getenv("ENABLE_RESPONSE_CACHE", "false").lower() == "true"
+        else None
+    )
     app.state.response_cache = response_cache
     if response_cache is not None:
-        print(f"[STARTUP] In-memory response cache enabled (TTL={response_cache.ttl_seconds}s).")
+        print(
+            f"[STARTUP] In-memory response cache enabled (TTL={response_cache.ttl_seconds}s)."
+        )
     else:
         print("[STARTUP] In-memory response cache disabled.")
 
     # Store secret key for LLM config encryption
-    app.state.secret_key = os.getenv("SECRET_KEY", "default-secret-change-me-in-production")
+    app.state.secret_key = os.getenv(
+        "SECRET_KEY", "default-secret-change-me-in-production"
+    )
 
     print("[STARTUP] Initializing RAG application...")
 
-    rag_application = RAGApplication(
-        ingestion.vector_store
-    )
+    rag_application = RAGApplication(ingestion.vector_store)
 
     print("[STARTUP] Initializing RAG service...")
 
-    app.state.rag_service = RAGService(
-        rag_application
-    )
+    app.state.rag_service = RAGService(rag_application)
 
     print("[STARTUP] RAG service initialized successfully!")
 
@@ -198,9 +200,7 @@ app.include_router(llm_config_router)
 
 @app.get("/")
 def root():
-    return {
-        "message": "Local RAG Document Assistant API"
-    }
+    return {"message": "Local RAG Document Assistant API"}
 
 
 @app.get("/health")
@@ -215,8 +215,8 @@ def health(request: Request):
     llm_status = "unavailable"
     try:
         import json
-        from urllib.error import HTTPError, URLError
-        from urllib.request import Request as UrlRequest, urlopen
+        from urllib.request import Request as UrlRequest
+        from urllib.request import urlopen
 
         if config.use_ollama:
             # Ollama: GET /api/tags lists installed models
@@ -237,7 +237,7 @@ def health(request: Request):
         else:
             models = payload.get("data", [])
         llm_status = "healthy" if models else "no_models"
-    except Exception:
+    except Exception:  # noqa: BLE001
         llm_status = "unavailable"
 
     # Check ChromaDB connectivity.
@@ -246,7 +246,7 @@ def health(request: Request):
         vector_store = request.app.state.vector_store
         vector_store.get(include=["metadatas"], limit=1)
         chromadb_status = "healthy"
-    except Exception:
+    except Exception:  # noqa: BLE001
         chromadb_status = "unavailable"
 
     # Check chat memory (SQLite).
@@ -255,13 +255,10 @@ def health(request: Request):
         memory = request.app.state.chat_memory
         memory.list_sessions()
         memory_status = "healthy"
-    except Exception:
+    except Exception:  # noqa: BLE001
         memory_status = "unavailable"
 
-    all_healthy = (
-        chromadb_status == "healthy"
-        and memory_status == "healthy"
-    )
+    all_healthy = chromadb_status == "healthy" and memory_status == "healthy"
 
     # LLM is optional — users can add their own model via the UI.
     # The backend starts in degraded mode without an LLM backend configured.

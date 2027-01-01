@@ -13,7 +13,6 @@ from backend.app.api.auth import (
 )
 from backend.app.security import hash_password
 
-
 router = APIRouter(prefix="/api/users", tags=["User management"])
 
 
@@ -79,9 +78,7 @@ async def update_user(user_id: str, body: UserUpdate, request: Request):
 
     name = normalize_name(changes["name"]) if changes.get("name") is not None else None
     email = (
-        normalize_email(changes["email"])
-        if changes.get("email") is not None
-        else None
+        normalize_email(changes["email"]) if changes.get("email") is not None else None
     )
     password = changes.get("password")
     password_hash = None
