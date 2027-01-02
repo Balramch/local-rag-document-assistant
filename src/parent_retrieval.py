@@ -258,22 +258,33 @@ class ParentDocumentIndex:
         start_time = time.perf_counter()
 
         # Step 1: Retrieve small chunks via MMR or similarity.
+        chunk_filter = {"chunk_type": self.CHUNK_TYPE_CHUNK}
         if filter_conditions:
-            chunk_results = self.vector_store.max_marginal_relevance_search(
-                query=question,
-                k=k,
-                fetch_k=fetch_k,
-                lambda_mult=config.mmr_lambda,
-                filter={**filter_conditions, "chunk_type": self.CHUNK_TYPE_CHUNK},
-            )
+            if filter_conditions.get("$and"):
+                and_filters = list(filter_conditions["$and"])
+                if not any(
+                    isinstance(clause, dict)
+                    and clause.get("chunk_type") == self.CHUNK_TYPE_CHUNK
+                    for clause in and_filters
+                ):
+                    and_filters.append(chunk_filter)
+                chunk_filter_conditions = {"$and": and_filters}
+            elif filter_conditions.get("chunk_type") == self.CHUNK_TYPE_CHUNK:
+                chunk_filter_conditions = filter_conditions
+            else:
+                chunk_filter_conditions = {
+                    "$and": [filter_conditions, chunk_filter],
+                }
         else:
-            chunk_results = self.vector_store.max_marginal_relevance_search(
-                query=question,
-                k=k,
-                fetch_k=fetch_k,
-                lambda_mult=config.mmr_lambda,
-                filter={"chunk_type": self.CHUNK_TYPE_CHUNK},
-            )
+            chunk_filter_conditions = chunk_filter
+
+        chunk_results = self.vector_store.max_marginal_relevance_search(
+            query=question,
+            k=k,
+            fetch_k=fetch_k,
+            lambda_mult=config.mmr_lambda,
+            filter=chunk_filter_conditions,
+        )
 
         # Step 2: Collect unique parent IDs from retrieved chunks.
         parent_ids: list[str] = []

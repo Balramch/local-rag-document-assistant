@@ -240,13 +240,13 @@ def multi_query_retrieve(
                 k=k,
                 fetch_k=fetch_k,
                 lambda_mult=mmr_lambda,
-                filter=filter_conditions,
+                **({"filter": filter_conditions} if filter_conditions else {}),
             )
         else:  # similarity
             results = vector_store.similarity_search_with_relevance_scores(
                 query=variant,
                 k=k,
-                filter=filter_conditions,
+                **({"filter": filter_conditions} if filter_conditions else {}),
             )
             docs = [doc for doc, score in results if score >= 0.20]
 

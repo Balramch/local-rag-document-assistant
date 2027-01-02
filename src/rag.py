@@ -283,7 +283,9 @@ class RAGApplication:
             # Similarity Search
             if search_mode == "similarity":
                 results = self.vector_store.similarity_search_with_relevance_scores(
-                    query=question, k=RETRIEVAL_TOP_K, filter=metadata_filter
+                    query=question,
+                    k=RETRIEVAL_TOP_K,
+                    **({"filter": metadata_filter} if metadata_filter else {}),
                 )
 
                 # Apply relevance threshold
@@ -302,7 +304,7 @@ class RAGApplication:
                     k=RETRIEVAL_TOP_K,
                     fetch_k=MMR_FETCH_K,
                     lambda_mult=MMR_LAMBDA,
-                    filter=metadata_filter,
+                    **({"filter": metadata_filter} if metadata_filter else {}),
                 )
 
             else:
@@ -385,10 +387,7 @@ class RAGApplication:
                 question=question,
                 k=RETRIEVAL_TOP_K,
                 fetch_k=MMR_FETCH_K,
-                filter_conditions={
-                    **metadata_filter,
-                    "chunk_type": self.parent_index.CHUNK_TYPE_CHUNK,
-                },
+                filter_conditions=metadata_filter,
                 search_mode=search_mode,
                 num_variants=QUERY_EXPANSION_VARIANTS,
                 mmr_lambda=MMR_LAMBDA,

@@ -163,12 +163,14 @@ def retrieve_node(state: RAGState, ingestion: DocumentIngestion) -> RAGState:
             k=8,
             fetch_k=20,
             lambda_mult=0.5,
-            filter=filter_conditions,
+            **({"filter": filter_conditions} if filter_conditions else {}),
         )
 
     else:  # similarity
         results = ingestion.vector_store.similarity_search_with_relevance_scores(
-            query=state["question"], k=8, filter=filter_conditions
+            query=state["question"],
+            k=8,
+            **({"filter": filter_conditions} if filter_conditions else {}),
         )
 
         documents = [doc for doc, score in results if score >= 0.20]
