@@ -1116,12 +1116,9 @@ function App() {
       if (pollInterval) {
         clearInterval(pollInterval);
       }
+      setIsUploading(false);
       setUploadMessageState(`Upload failed: ${error.message}`);
       throw error;
-    } finally {
-      // isUploading is set to false inside the poll loop on completion/failure.
-      // If we get here without the loop completing, reset it.
-      setIsUploading(false);
     }
   }
 
