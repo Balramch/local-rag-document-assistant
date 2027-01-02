@@ -262,7 +262,9 @@ class RAGApplication:
 
         # Decide whether to use query expansion.
         use_expansion = (
-            ENABLE_QUERY_EXPANSION if use_query_expansion is None else use_query_expansion
+            ENABLE_QUERY_EXPANSION
+            if use_query_expansion is None
+            else use_query_expansion
         )
 
         # Query expansion path: retrieve for each variant and fuse via RRF.
@@ -286,7 +288,9 @@ class RAGApplication:
 
                 # Apply relevance threshold
                 candidates = [
-                    (doc, score) for doc, score in results if score >= MIN_RELEVANCE_SCORE
+                    (doc, score)
+                    for doc, score in results
+                    if score >= MIN_RELEVANCE_SCORE
                 ]
 
                 documents = [doc for doc, score in candidates]
@@ -359,9 +363,7 @@ class RAGApplication:
             filter_conditions.append({"document_id": {"$in": list(source_ids)}})
 
         # Only retrieve chunk-type documents (not parents).
-        filter_conditions.append(
-            {"chunk_type": self.parent_index.CHUNK_TYPE_CHUNK}
-        )
+        filter_conditions.append({"chunk_type": self.parent_index.CHUNK_TYPE_CHUNK})
 
         if len(filter_conditions) == 1:
             metadata_filter = filter_conditions[0]
@@ -370,7 +372,9 @@ class RAGApplication:
 
         # Decide whether to use query expansion.
         use_expansion = (
-            ENABLE_QUERY_EXPANSION if use_query_expansion is None else use_query_expansion
+            ENABLE_QUERY_EXPANSION
+            if use_query_expansion is None
+            else use_query_expansion
         )
 
         if use_expansion and search_mode != "similarity":
@@ -381,16 +385,17 @@ class RAGApplication:
                 question=question,
                 k=RETRIEVAL_TOP_K,
                 fetch_k=MMR_FETCH_K,
-                filter_conditions={**metadata_filter, "chunk_type": self.parent_index.CHUNK_TYPE_CHUNK},
+                filter_conditions={
+                    **metadata_filter,
+                    "chunk_type": self.parent_index.CHUNK_TYPE_CHUNK,
+                },
                 search_mode=search_mode,
                 num_variants=QUERY_EXPANSION_VARIANTS,
                 mmr_lambda=MMR_LAMBDA,
             )
             # Expand retrieved chunks to parent documents.
-            parent_docs, _parent_latency = (
-                self.parent_index.expand_chunks_to_parents(
-                    chunk_docs, max_parent_tokens=max_parent_tokens
-                )
+            parent_docs, _parent_latency = self.parent_index.expand_chunks_to_parents(
+                chunk_docs, max_parent_tokens=max_parent_tokens
             )
             retrieve_latency_ms = (time.perf_counter() - start_time) * 1000
         else:
@@ -771,16 +776,14 @@ Answer:
 
         # Stage 1: Retrieval — get small chunks and expand to parents.
         if use_parent_documents:
-            parent_docs, chunk_docs, retrieve_latency = (
-                self.retrieve_with_parents(
-                    question=question,
-                    source=source,
-                    source_ids=source_ids,
-                    search_mode=search_mode,
-                    document_language=document_language,
-                    max_parent_tokens=MAX_RETRIEVAL_TOKENS,
-                    use_query_expansion=use_query_expansion,
-                )
+            parent_docs, chunk_docs, retrieve_latency = self.retrieve_with_parents(
+                question=question,
+                source=source,
+                source_ids=source_ids,
+                search_mode=search_mode,
+                document_language=document_language,
+                max_parent_tokens=MAX_RETRIEVAL_TOKENS,
+                use_query_expansion=use_query_expansion,
             )
         else:
             chunk_docs, retrieve_latency = self.retrieve(
@@ -853,16 +856,14 @@ Answer:
 
         # Stage 1: Retrieval — get small chunks and expand to parents.
         if use_parent_documents:
-            parent_docs, chunk_docs, retrieve_latency = (
-                self.retrieve_with_parents(
-                    question=question,
-                    source=source,
-                    source_ids=source_ids,
-                    search_mode=search_mode,
-                    document_language=document_language,
-                    max_parent_tokens=MAX_RETRIEVAL_TOKENS,
-                    use_query_expansion=use_query_expansion,
-                )
+            parent_docs, chunk_docs, retrieve_latency = self.retrieve_with_parents(
+                question=question,
+                source=source,
+                source_ids=source_ids,
+                search_mode=search_mode,
+                document_language=document_language,
+                max_parent_tokens=MAX_RETRIEVAL_TOKENS,
+                use_query_expansion=use_query_expansion,
             )
         else:
             chunk_docs, retrieve_latency = self.retrieve(

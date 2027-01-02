@@ -73,7 +73,10 @@ class CircuitBreaker:
     def _record_failure(self) -> None:
         with self._lock:
             self._failures += 1
-            if self._state == CircuitState.HALF_OPEN or self._failures >= self.failure_threshold:
+            if (
+                self._state == CircuitState.HALF_OPEN
+                or self._failures >= self.failure_threshold
+            ):
                 self._open()
 
     def _record_success(self) -> None:

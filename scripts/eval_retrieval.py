@@ -105,7 +105,9 @@ def evaluate(
             results = ingestion.vector_store.similarity_search_with_relevance_scores(
                 query=question, k=k
             )
-            docs = [doc for doc, score in results if score >= config.min_relevance_score]
+            docs = [
+                doc for doc, score in results if score >= config.min_relevance_score
+            ]
 
         retrieved_ids = [
             doc.metadata.get("document_id", "") for doc in docs if doc.metadata
@@ -162,9 +164,7 @@ def evaluate(
         n_q = metrics["question_count"]
         source_breakdown[source] = {
             "question_count": n_q,
-            "precision_at_k": (
-                sum(metrics["precision_at_k"]) / n_q if n_q else 0.0
-            ),
+            "precision_at_k": (sum(metrics["precision_at_k"]) / n_q if n_q else 0.0),
             "recall_at_k": sum(metrics["recall_at_k"]) / n_q if n_q else 0.0,
             "mrr": sum(metrics["mrr"]) / n_q if n_q else 0.0,
             "hit_rate_at_k": sum(metrics["hit_rate"]) / n_q if n_q else 0.0,
@@ -243,7 +243,9 @@ def main():
     # Per-source breakdown
     source_breakdown = results.get("source_breakdown", {})
     if source_breakdown:
-        print(f"{'Source Breakdown':<25} {'Questions':>10} {'P@K':>8} {'R@K':>8} {'MRR':>8} {'Hit@K':>8}")
+        print(
+            f"{'Source Breakdown':<25} {'Questions':>10} {'P@K':>8} {'R@K':>8} {'MRR':>8} {'Hit@K':>8}"
+        )
         print("-" * 75)
         for source, metrics in sorted(
             source_breakdown.items(), key=lambda x: -x[1]["question_count"]

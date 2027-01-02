@@ -206,9 +206,9 @@ app.add_middleware(
 )
 
 # --- Observability middleware (order matters: outermost first) ---
-app.add_middleware(RequestTimingMiddleware)       # outermost: measures total time
-app.add_middleware(RateLimitMiddleware)             # rate limit on mutating endpoints
-app.add_middleware(CorrelationIdMiddleware)         # correlation ID + request logging
+app.add_middleware(RequestTimingMiddleware)  # outermost: measures total time
+app.add_middleware(RateLimitMiddleware)  # rate limit on mutating endpoints
+app.add_middleware(CorrelationIdMiddleware)  # correlation ID + request logging
 
 
 @app.middleware("http")

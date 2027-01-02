@@ -22,7 +22,7 @@ def _fetch_ollama_models() -> list[dict]:
     try:
         with urlopen(request, timeout=5) as response:
             payload = json.loads(response.read().decode("utf-8"))
-    except (HTTPError, OSError, ValueError):
+    except HTTPError, OSError, ValueError:
         # No LLM backend reachable — return empty list so the frontend
         # degrades gracefully (users can still add their own model via the UI).
         return []
@@ -56,7 +56,7 @@ def _fetch_vllm_models() -> list[dict]:
     try:
         with urlopen(request, timeout=5) as response:
             payload = json.loads(response.read().decode("utf-8"))
-    except (HTTPError, OSError, ValueError):
+    except HTTPError, OSError, ValueError:
         # No LLM backend reachable — return empty list so the frontend
         # degrades gracefully (users can still add their own model via the UI).
         return []

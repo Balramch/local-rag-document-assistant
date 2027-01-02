@@ -192,9 +192,7 @@ def reciprocal_rank_fusion(
             ranks[key]["rrf_score"] += 1.0 / (rrf_k + rank)
 
     # Sort by RRF score descending.
-    fused = sorted(
-        ranks.values(), key=lambda entry: entry["rrf_score"], reverse=True
-    )
+    fused = sorted(ranks.values(), key=lambda entry: entry["rrf_score"], reverse=True)
 
     return [entry["item"] for entry in fused]
 

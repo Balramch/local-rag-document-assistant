@@ -136,7 +136,9 @@ class RAGService:
         if cached is not None:
             sources = cached.sources or []
             trace = []
-            total_ms = cached.latency_info.get("total_ms", 0) if cached.latency_info else 0
+            total_ms = (
+                cached.latency_info.get("total_ms", 0) if cached.latency_info else 0
+            )
 
             # Stream the cached answer word by word so the UI behaves
             # identically to a fresh generation.
@@ -151,9 +153,7 @@ class RAGService:
                 trace,
                 {
                     "total_ms": total_ms,
-                    "input_tokens": estimate_tokens(
-                        question + "\n" + cached.answer
-                    ),
+                    "input_tokens": estimate_tokens(question + "\n" + cached.answer),
                     "output_tokens": estimate_tokens(cached.answer),
                     "total_tokens": estimate_tokens(question + "\n" + cached.answer),
                     "tokens_estimated": True,

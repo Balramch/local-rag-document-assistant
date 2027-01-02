@@ -280,14 +280,10 @@ class DocumentIngestion:
             rrf_score = 0.0
 
             if candidate["vector_rank"]:
-                rrf_score += (
-                    vector_weight * 1.0 / (rrf_k + candidate["vector_rank"])
-                )
+                rrf_score += vector_weight * 1.0 / (rrf_k + candidate["vector_rank"])
 
             if candidate["bm25_rank"]:
-                rrf_score += (
-                    bm25_weight * 1.0 / (rrf_k + candidate["bm25_rank"])
-                )
+                rrf_score += bm25_weight * 1.0 / (rrf_k + candidate["bm25_rank"])
 
             rrf_scored.append((candidate["document"], rrf_score))
 

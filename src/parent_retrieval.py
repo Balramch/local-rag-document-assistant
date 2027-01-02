@@ -118,9 +118,7 @@ class ParentDocumentIndex:
                 continue
 
             # Split large pages into parent-sized pieces.
-            parent_texts = self._split_into_parents(
-                content, parent_chunk_size
-            )
+            parent_texts = self._split_into_parents(content, parent_chunk_size)
 
             for parent_index, parent_text in enumerate(parent_texts):
                 parent_id = str(
@@ -195,9 +193,7 @@ class ParentDocumentIndex:
         parent_ids = [p.parent_id for p in parents]
 
         if parent_docs:
-            self.vector_store.add_documents(
-                documents=parent_docs, ids=parent_ids
-            )
+            self.vector_store.add_documents(documents=parent_docs, ids=parent_ids)
 
         # Add chunks in batches.
         chunk_docs = [
@@ -217,9 +213,7 @@ class ParentDocumentIndex:
             batch_docs = chunk_docs[batch_start:batch_end]
             batch_ids = chunk_ids[batch_start:batch_end]
 
-            self.vector_store.add_documents(
-                documents=batch_docs, ids=batch_ids
-            )
+            self.vector_store.add_documents(documents=batch_docs, ids=batch_ids)
 
             if progress_callback:
                 progress = int((batch_end / total_chunks) * 100)
@@ -317,9 +311,7 @@ class ParentDocumentIndex:
                     parent_docs.append(parent_docs_by_id[pid])
 
         # Step 4: Truncate parents to fit within token budget.
-        truncated_parents = self._truncate_parents(
-            parent_docs, max_parent_tokens
-        )
+        truncated_parents = self._truncate_parents(parent_docs, max_parent_tokens)
 
         retrieve_latency_ms = (time.perf_counter() - start_time) * 1000
 
@@ -378,9 +370,7 @@ class ParentDocumentIndex:
                     parent_docs.append(parent_docs_by_id[pid])
 
         # Truncate parents to fit within token budget.
-        truncated_parents = self._truncate_parents(
-            parent_docs, max_parent_tokens
-        )
+        truncated_parents = self._truncate_parents(parent_docs, max_parent_tokens)
 
         latency_ms = (time.perf_counter() - start_time) * 1000
 
