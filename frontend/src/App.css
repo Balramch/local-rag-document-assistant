@@ -2629,6 +2629,55 @@ textarea:focus {
   white-space: nowrap;
 }
 
+.folder-upload-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text);
+}
+
+.folder-upload-progress-track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.folder-upload-progress-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 0.3s ease;
+}
+
+.folder-upload-progress-bar.is-indeterminate {
+  width: 35%;
+  animation: folder-upload-progress 1.4s ease-in-out infinite alternate;
+}
+
+.folder-upload-progress strong {
+  font-size: 13px;
+}
+
+.folder-upload-progress small {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+@keyframes folder-upload-progress {
+  from {
+    transform: translateX(-5%);
+  }
+  to {
+    transform: translateX(190%);
+  }
+}
+
 .folder-existing-upload-button {
   width: 100%;
   flex: none;

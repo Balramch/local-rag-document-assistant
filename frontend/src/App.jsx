@@ -128,7 +128,7 @@ function App() {
   const [selectedFile, setSelectedFile] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploadingFileName, setUploadingFileName] = useState("");
+  const [uploadStage, setUploadStage] = useState("");
 
   // LLM Configuration
   const [llmConfig, setLLMConfig] = useState({
@@ -1045,80 +1045,63 @@ function App() {
     const fileName = pendingFile.name;
     setIsUploading(true);
     setUploadProgress(0);
-    setUploadingFileName(fileName);
+    setUploadStage("Uploading document...");
     setUploadMessageState("");
     setApiError("");
 
-    let pollInterval = null;
-
     try {
       const result = await uploadDocument(pendingFile, folderId);
-      const uploadId = result.upload_id;
+      setUploadStage("Reading document and preparing its index...");
 
-      // Poll the status endpoint until indexing completes or fails.
-      pollInterval = setInterval(async () => {
-        try {
-          const status = await fetchUploadStatus(uploadId);
-          setUploadProgress(status.progress || 0);
+      while (true) {
+        const status = await fetchUploadStatus(result.upload_id);
+        setUploadProgress(status.progress ?? 0);
 
-          if (status.status === "completed") {
-            clearInterval(pollInterval);
-            pollInterval = null;
-            setIsUploading(false);
-            setUploadProgress(100);
-            setSelectedFolderId(folderId);
-            const documentsRefreshed = await refreshDocuments(result.document_id);
-            const foldersRefreshed = await fetchFoldersData();
+        if (status.status === "completed") {
+          setUploadProgress(100);
+          setUploadStage("Finishing up...");
+          setSelectedFolderId(folderId);
+          const documentsRefreshed = await refreshDocuments(result.document_id);
+          const foldersRefreshed = await fetchFoldersData();
 
-            setSelectedFile(null);
-            setPendingFile(null);
-            setFolderModalOpen(false);
-            setUploadingFileName("");
-
-            setUploadMessageState(
-              `${result.source || fileName} uploaded successfully to "${folderName}" (${
-                status.chunks
-              } chunks indexed).${
-                documentsRefreshed && foldersRefreshed
-                  ? ""
-                  : " The lists could not be refreshed."
-              }`
-            );
-          } else if (status.status === "failed") {
-            clearInterval(pollInterval);
-            pollInterval = null;
-            setIsUploading(false);
-            setUploadProgress(0);
-            setSelectedFile(null);
-            setPendingFile(null);
-            setFolderModalOpen(false);
-            setUploadingFileName("");
-            setUploadMessageState(
-              `Upload failed: ${status.error || "Indexing error."}`
-            );
-            throw new Error(status.error || "Indexing failed.");
-          }
-        } catch (pollError) {
-          if (pollInterval) {
-            clearInterval(pollInterval);
-            pollInterval = null;
-          }
-          setIsUploading(false);
-          setUploadProgress(0);
           setUploadMessageState(
-            `Upload failed: ${pollError.message || "Status check failed."}`
+            `${result.source || fileName} uploaded successfully to "${folderName}" (${
+              status.chunks
+            } chunks indexed).${
+              documentsRefreshed && foldersRefreshed
+                ? ""
+                : " The lists could not be refreshed."
+            }`
           );
-          throw pollError;
+          return;
         }
-      }, 2000);
 
-    } catch (error) {
-      if (pollInterval) {
-        clearInterval(pollInterval);
+        if (status.status === "failed") {
+          throw new Error(status.error || "Indexing failed.");
+        }
+
+        if (status.status === "received") {
+          setUploadStage("Reading document and preparing its index...");
+        } else if (status.status === "indexing") {
+          const totalChunks = status.total_chunks || 0;
+          setUploadStage(
+            totalChunks > 0
+              ? `Indexing chunks ${status.chunks || 0} of ${totalChunks}...`
+              : "Indexing document..."
+          );
+        } else {
+          throw new Error("The server returned an unknown upload status.");
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 1000));
       }
-      setIsUploading(false);
+    } catch (error) {
+      setUploadProgress(0);
+      setUploadStage("");
       setUploadMessageState(`Upload failed: ${error.message}`);
       throw error;
+    } finally {
+      setIsUploading(false);
     }
   }
 
@@ -2114,12 +2097,6 @@ function App() {
               }}
               disabled={isUploading}
             />
-            {isUploading && uploadProgress > 0 && (
-              <div className="upload-progress" role="progressbar" aria-label="Upload progress" aria-valuenow={uploadProgress} aria-valuemin="0" aria-valuemax="100">
-                <div className="upload-progress-bar" style={{ width: `${uploadProgress}%` }} />
-                <span className="upload-progress-text">{uploadingFileName} — {uploadProgress}%</span>
-              </div>
-            )}
             {replyingTo && (
               <div className="reply-banner">
                 <div className="reply-banner-header">
@@ -2283,12 +2260,16 @@ function App() {
               setFolderModalOpen(false);
               setPendingFile(null);
               setSelectedFile(null);
+              setUploadProgress(0);
+              setUploadStage("");
             }}
             onFolderCreate={handleCreateFolderAndUpload}
             onUploadToFolder={handleUploadToFolder}
             folders={folders}
             fileName={pendingFile?.name}
             loading={isUploading}
+            uploadProgress={uploadProgress}
+            uploadStage={uploadStage}
           />
         )}
         {previewDocument && (

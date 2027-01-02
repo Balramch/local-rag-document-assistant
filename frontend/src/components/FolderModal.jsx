@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Folder, Plus, X } from "lucide-react";
+import { Folder, LoaderCircle, Plus, X } from "lucide-react";
 
 export function FolderModal({
   isOpen,
@@ -9,6 +9,8 @@ export function FolderModal({
   folders,
   fileName,
   loading,
+  uploadProgress = 0,
+  uploadStage = "",
 }) {
   const [folderName, setFolderName] = useState("");
   const [selectedFolderIdState, setSelectedFolderId] = useState(
@@ -100,6 +102,39 @@ export function FolderModal({
                 File: {fileName}
               </p>
             )}
+            {busy && uploadStage && (
+              <div className="folder-upload-progress" role="status" aria-live="polite">
+                <div
+                  className="folder-upload-progress-track"
+                  role="progressbar"
+                  aria-label="Document upload and indexing progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={uploadProgress > 0 ? uploadProgress : undefined}
+                  aria-valuetext={
+                    uploadProgress > 0
+                      ? `${uploadProgress}%`
+                      : uploadStage
+                  }
+                >
+                  <div
+                    className={`folder-upload-progress-bar ${
+                      uploadProgress > 0 ? "" : "is-indeterminate"
+                    }`}
+                    style={
+                      uploadProgress > 0
+                        ? { width: `${uploadProgress}%` }
+                        : undefined
+                    }
+                  />
+                </div>
+                <strong>{uploadStage}</strong>
+                <small>
+                  Large documents can take longer. Keep this window open; success
+                  will appear when indexing finishes.
+                </small>
+              </div>
+            )}
             {folders.length > 0 && (
               <>
                 <div className="form-group">
@@ -126,7 +161,14 @@ export function FolderModal({
                   onClick={handleUploadToFolder}
                   disabled={busy || !selectedFolderId}
                 >
-                  {busy ? "Uploading..." : "Upload to Selected Folder"}
+                  {busy ? (
+                    <>
+                      <LoaderCircle size={16} className="spin" />
+                      <span>Uploading and indexing...</span>
+                    </>
+                  ) : (
+                    "Upload to Selected Folder"
+                  )}
                 </button>
                 <div className="folder-upload-divider">
                   <span>OR CREATE A NEW FOLDER</span>
@@ -168,8 +210,8 @@ export function FolderModal({
                 >
                   {busy ? (
                     <>
-                      <Plus size={16} className="spin" />
-                      Uploading...
+                      <LoaderCircle size={16} className="spin" />
+                      Uploading and indexing...
                     </>
                   ) : (
                     <>
