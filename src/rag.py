@@ -6,11 +6,17 @@ from langchain_openai import ChatOpenAI
 from sentence_transformers import CrossEncoder
 
 from config import (
+    ENABLE_QUERY_EXPANSION,
+    HYBRID_BM25_WEIGHT,
+    HYBRID_VECTOR_WEIGHT,
     MAX_RETRIEVAL_CHUNKS,
     MAX_RETRIEVAL_TOKENS,
+    QUERY_EXPANSION_VARIANTS,
     config,
     estimate_tokens,
 )
+from src.parent_retrieval import ParentDocumentIndex
+from src.query_expansion import multi_query_retrieve, expand_query
 
 # ==========================================
 # Configuration
@@ -164,6 +170,10 @@ class RAGApplication:
             max_tokens=config.max_output_tokens,
         )
 
+        # Parent-document retrieval index (small chunks for retrieval,
+        # larger parents for generation context).
+        self.parent_index = ParentDocumentIndex(self)
+
         # Store the latest reranking results
         self.last_results = []
 
@@ -214,10 +224,16 @@ class RAGApplication:
         source_ids=None,
         search_mode="mmr",
         document_language=None,
+        use_query_expansion=None,
     ):
         """
         Retrieve candidate documents using
         similarity or MMR search.
+
+        When ``use_query_expansion`` is True (or None and the global
+        ``ENABLE_QUERY_EXPANSION`` config is true), the question is
+        expanded into multiple variants and results are fused via
+        Reciprocal Rank Fusion for improved recall.
 
         Returns (documents, latency_ms).
         """
@@ -246,31 +262,49 @@ class RAGApplication:
         else:
             metadata_filter = {"$and": filter_conditions}
 
-        # Similarity Search
-        if search_mode == "similarity":
-            results = self.vector_store.similarity_search_with_relevance_scores(
-                query=question, k=RETRIEVAL_TOP_K, filter=metadata_filter
-            )
+        # Decide whether to use query expansion.
+        use_expansion = (
+            ENABLE_QUERY_EXPANSION if use_query_expansion is None else use_query_expansion
+        )
 
-            # Apply relevance threshold
-            candidates = [
-                (doc, score) for doc, score in results if score >= MIN_RELEVANCE_SCORE
-            ]
-
-            documents = [doc for doc, score in candidates]
-
-        # Maximum Marginal Relevance Search
-        elif search_mode == "mmr":
-            documents = self.vector_store.max_marginal_relevance_search(
-                query=question,
+        # Query expansion path: retrieve for each variant and fuse via RRF.
+        if use_expansion and search_mode != "similarity":
+            documents = multi_query_retrieve(
+                vector_store=self.vector_store,
+                question=question,
                 k=RETRIEVAL_TOP_K,
                 fetch_k=MMR_FETCH_K,
-                lambda_mult=MMR_LAMBDA,
-                filter=metadata_filter,
+                filter_conditions=metadata_filter,
+                search_mode=search_mode,
+                num_variants=QUERY_EXPANSION_VARIANTS,
+                mmr_lambda=MMR_LAMBDA,
             )
-
         else:
-            raise ValueError("search_mode must be 'similarity' or 'mmr'")
+            # Similarity Search
+            if search_mode == "similarity":
+                results = self.vector_store.similarity_search_with_relevance_scores(
+                    query=question, k=RETRIEVAL_TOP_K, filter=metadata_filter
+                )
+
+                # Apply relevance threshold
+                candidates = [
+                    (doc, score) for doc, score in results if score >= MIN_RELEVANCE_SCORE
+                ]
+
+                documents = [doc for doc, score in candidates]
+
+            # Maximum Marginal Relevance Search
+            elif search_mode == "mmr":
+                documents = self.vector_store.max_marginal_relevance_search(
+                    query=question,
+                    k=RETRIEVAL_TOP_K,
+                    fetch_k=MMR_FETCH_K,
+                    lambda_mult=MMR_LAMBDA,
+                    filter=metadata_filter,
+                )
+
+            else:
+                raise ValueError("search_mode must be 'similarity' or 'mmr'")
 
         latency_ms = (time.perf_counter() - start_time) * 1000
 
@@ -280,6 +314,101 @@ class RAGApplication:
             return [], latency_ms
 
         return documents, latency_ms
+
+    # ======================================
+    # Stage 1b: Parent-Document Retrieval
+    # ======================================
+
+    def retrieve_with_parents(
+        self,
+        question,
+        source=None,
+        source_ids=None,
+        search_mode="mmr",
+        document_language=None,
+        max_parent_tokens=3500,
+        use_query_expansion=None,
+    ):
+        """
+        Retrieve small chunks via vector/MMR search, then expand to
+        parent documents for generation context.
+
+        When ``use_query_expansion`` is True (or None and the global
+        ``ENABLE_QUERY_EXPANSION`` config is true), the question is
+        expanded into multiple variants and results are fused via
+        Reciprocal Rank Fusion before parent expansion.
+
+        Returns (parent_documents, chunk_documents, latency_ms).
+
+        ``parent_documents`` are larger context documents used for
+        generation. ``chunk_documents`` are the originally retrieved
+        chunks, kept for citation/source tracking.
+        """
+
+        start_time = time.perf_counter()
+
+        if source_ids is not None and not source_ids:
+            self.last_results = []
+            return [], [], (time.perf_counter() - start_time) * 1000
+
+        # Build metadata filter for chunks only.
+        filter_conditions = []
+
+        if source:
+            filter_conditions.append({"source": source})
+
+        if source_ids:
+            filter_conditions.append({"document_id": {"$in": list(source_ids)}})
+
+        # Only retrieve chunk-type documents (not parents).
+        filter_conditions.append(
+            {"chunk_type": self.parent_index.CHUNK_TYPE_CHUNK}
+        )
+
+        if len(filter_conditions) == 1:
+            metadata_filter = filter_conditions[0]
+        else:
+            metadata_filter = {"$and": filter_conditions}
+
+        # Decide whether to use query expansion.
+        use_expansion = (
+            ENABLE_QUERY_EXPANSION if use_query_expansion is None else use_query_expansion
+        )
+
+        if use_expansion and search_mode != "similarity":
+            # Multi-query retrieval: expand question into variants, retrieve
+            # for each, fuse via RRF.
+            chunk_docs = multi_query_retrieve(
+                vector_store=self.vector_store,
+                question=question,
+                k=RETRIEVAL_TOP_K,
+                fetch_k=MMR_FETCH_K,
+                filter_conditions={**metadata_filter, "chunk_type": self.parent_index.CHUNK_TYPE_CHUNK},
+                search_mode=search_mode,
+                num_variants=QUERY_EXPANSION_VARIANTS,
+                mmr_lambda=MMR_LAMBDA,
+            )
+            # Expand retrieved chunks to parent documents.
+            parent_docs, parent_latency = (
+                self.parent_index.expand_chunks_to_parents(
+                    chunk_docs, max_parent_tokens=max_parent_tokens
+                )
+            )
+            retrieve_latency_ms = (time.perf_counter() - start_time) * 1000
+        else:
+            parent_docs, chunk_docs, retrieve_latency_ms = (
+                self.parent_index.retrieve_with_parents(
+                    question=question,
+                    k=RETRIEVAL_TOP_K,
+                    fetch_k=MMR_FETCH_K,
+                    filter_conditions=metadata_filter,
+                    max_parent_tokens=max_parent_tokens,
+                )
+            )
+
+        self.last_results = chunk_docs
+
+        return parent_docs, chunk_docs, retrieve_latency_ms
 
     # ======================================
     # Stage 2: Cross-Encoder Reranking
@@ -624,39 +753,65 @@ Answer:
         search_mode="mmr",
         document_language=None,
         user_llm_config=None,
+        use_parent_documents=True,
+        use_query_expansion=None,
     ):
         """
         Execute the complete RAG workflow:
 
-        1. Retrieve candidate documents.
-        2. Rerank documents.
-        3. Generate grounded answer.
+        1. Retrieve candidate documents (small chunks for precision).
+        2. Expand to parent documents for generation context.
+        3. Rerank chunk documents (for citation/source tracking).
+        4. Generate grounded answer using parent document context.
 
         Returns (answer, documents, latency_info).
+        ``documents`` are the final chunk documents returned to the API
+        for source citation.
         """
 
         total_start = time.perf_counter()
 
-        # Stage 1: Retrieval
-        documents, retrieve_latency = self.retrieve(
-            question=question,
-            source=source,
-            source_ids=source_ids,
-            search_mode=search_mode,
-            document_language=document_language,
+        # Stage 1: Retrieval — get small chunks and expand to parents.
+        if use_parent_documents:
+            parent_docs, chunk_docs, retrieve_latency = (
+                self.retrieve_with_parents(
+                    question=question,
+                    source=source,
+                    source_ids=source_ids,
+                    search_mode=search_mode,
+                    document_language=document_language,
+                    max_parent_tokens=MAX_RETRIEVAL_TOKENS,
+                    use_query_expansion=use_query_expansion,
+                )
+            )
+        else:
+            chunk_docs, retrieve_latency = self.retrieve(
+                question=question,
+                source=source,
+                source_ids=source_ids,
+                search_mode=search_mode,
+                document_language=document_language,
+                use_query_expansion=use_query_expansion,
+            )
+            parent_docs = chunk_docs
+
+        # Stage 2: Reranking — rerank chunks for citation ordering.
+        final_chunks, rerank_latency = self.rerank(
+            question=question, documents=chunk_docs, document_language=document_language
         )
 
-        # Stage 2: Reranking
-        final_documents, rerank_latency = self.rerank(
-            question=question, documents=documents, document_language=document_language
-        )
+        # Use parent documents for generation context (larger, more coherent).
+        generation_docs = parent_docs if use_parent_documents else final_chunks
 
         # Stage 3: Answer generation
         answer = self.generate_answer(
             question=question,
-            documents=final_documents,
+            documents=generation_docs,
             user_llm_config=user_llm_config,
         )
+
+        # Final documents for citation: use reranked chunks.
+        final_documents = final_chunks
 
         total_latency_ms = (time.perf_counter() - total_start) * 1000
 
@@ -683,6 +838,8 @@ Answer:
         search_mode="mmr",
         document_language=None,
         user_llm_config=None,
+        use_parent_documents=True,
+        use_query_expansion=None,
     ):
         """
         Execute the complete RAG workflow with streaming:
@@ -696,24 +853,42 @@ Answer:
 
         total_start = time.perf_counter()
 
-        # Stage 1: Retrieval
-        documents, retrieve_latency = self.retrieve(
-            question=question,
-            source=source,
-            source_ids=source_ids,
-            search_mode=search_mode,
-            document_language=document_language,
+        # Stage 1: Retrieval — get small chunks and expand to parents.
+        if use_parent_documents:
+            parent_docs, chunk_docs, retrieve_latency = (
+                self.retrieve_with_parents(
+                    question=question,
+                    source=source,
+                    source_ids=source_ids,
+                    search_mode=search_mode,
+                    document_language=document_language,
+                    max_parent_tokens=MAX_RETRIEVAL_TOKENS,
+                    use_query_expansion=use_query_expansion,
+                )
+            )
+        else:
+            chunk_docs, retrieve_latency = self.retrieve(
+                question=question,
+                source=source,
+                source_ids=source_ids,
+                search_mode=search_mode,
+                document_language=document_language,
+                use_query_expansion=use_query_expansion,
+            )
+            parent_docs = chunk_docs
+
+        # Stage 2: Reranking — rerank chunks for citation ordering.
+        final_chunks, rerank_latency = self.rerank(
+            question=question, documents=chunk_docs, document_language=document_language
         )
 
-        # Stage 2: Reranking
-        final_documents, rerank_latency = self.rerank(
-            question=question, documents=documents, document_language=document_language
-        )
+        # Use parent documents for generation context.
+        generation_docs = parent_docs if use_parent_documents else final_chunks
 
         # Stage 3: Stream answer generation
         async for item in self.generate_answer_stream(
             question=question,
-            documents=final_documents,
+            documents=generation_docs,
             user_llm_config=user_llm_config,
         ):
             if isinstance(item, GenerationUsage):
@@ -734,7 +909,7 @@ Answer:
                         item.input_tokens + item.output_tokens
                     )
 
-                yield "", final_documents, latency_info
+                yield "", final_chunks, latency_info
 
             else:
-                yield item, final_documents, None
+                yield item, final_chunks, None

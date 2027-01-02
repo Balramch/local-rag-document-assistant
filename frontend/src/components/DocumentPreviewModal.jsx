@@ -1,4 +1,4 @@
-import { FileText, File, X } from "lucide-react";
+import { FileText, File, X, Loader } from "lucide-react";
 import PDFViewer from "./PDFViewer";
 
 const TEXT_EXTENSIONS = [".txt", ".md"];
@@ -17,6 +17,10 @@ export function DocumentPreviewModal({
   error,
   onClose,
 }) {
+  if (!document || !document.document_id) {
+    return null;
+  }
+
   const fileName = preview?.source || document?.source || "Document";
   const extension = fileName.toLowerCase().endsWith(".pdf")
     ? ".pdf"
@@ -34,7 +38,7 @@ export function DocumentPreviewModal({
   // The backend serves files at /api/documents/{document_id}/file.
   const apiBase =
     import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8001";
-  const fileUrl = `${apiBase}/api/documents/${document?.document_id}/file`;
+  const fileUrl = `${apiBase}/api/documents/${document.document_id}/file`;
 
   const isPdf = extension === ".pdf";
   const isText = TEXT_EXTENSIONS.includes(extension);
@@ -87,6 +91,7 @@ export function DocumentPreviewModal({
             <>
               {loading && (
                 <p className="document-preview-status" role="status">
+                  <Loader size={16} className="spin" />
                   Loading document preview…
                 </p>
               )}

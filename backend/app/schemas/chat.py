@@ -36,6 +36,11 @@ class ChatRequest(BaseModel):
         description="Selected local model name or custom configuration ID.",
     )
 
+    use_query_expansion: bool | None = Field(
+        None,
+        description="Enable query expansion for improved retrieval recall.",
+    )
+
     @field_validator("session_id", mode="before")
     @classmethod
     def normalize_empty_session_id(cls, value: Any) -> Any:

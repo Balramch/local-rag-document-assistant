@@ -22,24 +22,10 @@ def _fetch_ollama_models() -> list[dict]:
     try:
         with urlopen(request, timeout=5) as response:
             payload = json.loads(response.read().decode("utf-8"))
-    except HTTPError as error:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Ollama returned HTTP {error.code}",
-        )
-    except OSError:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Cannot connect to Ollama. "
-                "Check whether Ollama is running and a model is pulled."
-            ),
-        )
-    except ValueError:
-        raise HTTPException(
-            status_code=502,
-            detail="Ollama returned an invalid JSON response.",
-        )
+    except (HTTPError, OSError, ValueError):
+        # No LLM backend reachable — return empty list so the frontend
+        # degrades gracefully (users can still add their own model via the UI).
+        return []
 
     models = []
     for model in payload.get("models", []):
@@ -70,23 +56,10 @@ def _fetch_vllm_models() -> list[dict]:
     try:
         with urlopen(request, timeout=5) as response:
             payload = json.loads(response.read().decode("utf-8"))
-    except HTTPError as error:
-        raise HTTPException(
-            status_code=502,
-            detail=f"vLLM returned HTTP {error.code}",
-        )
-    except OSError:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Cannot connect to vLLM. Check whether vLLM is running on port 8000."
-            ),
-        )
-    except ValueError:
-        raise HTTPException(
-            status_code=502,
-            detail="vLLM returned an invalid JSON response.",
-        )
+    except (HTTPError, OSError, ValueError):
+        # No LLM backend reachable — return empty list so the frontend
+        # degrades gracefully (users can still add their own model via the UI).
+        return []
 
     models = []
     for model in payload.get("data", []):

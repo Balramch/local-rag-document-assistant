@@ -221,7 +221,9 @@ export function Sidebar({
                       key={document.document_id}
                     >
                       <div className="sidebar-document-info">
-                        <FileText size={15} />
+                        <div className="sidebar-document-icon">
+                          <FileText size={15} />
+                        </div>
                         <div className="sidebar-document-details">
                           <span
                             className="sidebar-document-name"

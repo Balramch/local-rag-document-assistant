@@ -86,7 +86,7 @@ export default function PDFViewer({ fileUrl, filename, onClose }) {
         URL.revokeObjectURL(blobUrl);
       }
     };
-  }, [fileUrl, blobUrl]);
+  }, [fileUrl]);
 
   const onDocumentLoadSuccess = ({ numPages: totalPages }) => {
     setNumPages(totalPages);
@@ -261,7 +261,7 @@ export default function PDFViewer({ fileUrl, filename, onClose }) {
           {isLoading ? (
             <div className="pdf-viewer__loading">Loading PDF…</div>
           ) : blobUrl ? (
-            <div className="pdf-viewer__canvas" style={{ transform: `scale(${zoom})` }}>
+            <div className="pdf-viewer__canvas" style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}>
               <Document
                 file={blobUrl}
                 loading={false}

@@ -116,6 +116,28 @@ class AppConfig:
     )
 
     # ------------------------------------------------------------------
+    # Query Expansion
+    # ------------------------------------------------------------------
+    enable_query_expansion: bool = field(
+        default_factory=lambda: (
+            os.getenv("ENABLE_QUERY_EXPANSION", "true").lower() == "true"
+        )
+    )
+    query_expansion_variants: int = field(
+        default_factory=lambda: int(os.getenv("QUERY_EXPANSION_VARIANTS", "3"))
+    )
+
+    # ------------------------------------------------------------------
+    # Hybrid Search Weights
+    # ------------------------------------------------------------------
+    hybrid_vector_weight: float = field(
+        default_factory=lambda: float(os.getenv("HYBRID_VECTOR_WEIGHT", "0.6"))
+    )
+    hybrid_bm25_weight: float = field(
+        default_factory=lambda: float(os.getenv("HYBRID_BM25_WEIGHT", "0.4"))
+    )
+
+    # ------------------------------------------------------------------
     # Chat / memory settings
     # ------------------------------------------------------------------
     max_history_messages: int = field(
@@ -199,6 +221,10 @@ MAX_RETRIEVAL_TOKENS = config.max_retrieval_tokens
 MAX_OUTPUT_TOKENS = config.max_output_tokens
 ENABLE_CONVERSATION_SUMMARY = config.enable_conversation_summary
 SUMMARY_TRIGGER_MESSAGES = config.summary_trigger_messages
+ENABLE_QUERY_EXPANSION = config.enable_query_expansion
+QUERY_EXPANSION_VARIANTS = config.query_expansion_variants
+HYBRID_VECTOR_WEIGHT = config.hybrid_vector_weight
+HYBRID_BM25_WEIGHT = config.hybrid_bm25_weight
 
 
 def estimate_tokens(text: str) -> int:

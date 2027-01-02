@@ -8,6 +8,15 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from backend.app.circuit_breaker import init_llm_circuit_breaker, llm_circuit_breaker
+from backend.app.logging import get_logger, setup_logging
+from backend.app.middleware import (
+    CorrelationIdMiddleware,
+    RateLimitMiddleware,
+    RequestTimingMiddleware,
+)
+from backend.app.rate_limit import init_rate_limiter, rate_limiter
+
 from backend.app.api.auth import router as auth_router
 from backend.app.api.cache import router as cache_router
 from backend.app.api.chat import router as chat_router
@@ -31,15 +40,23 @@ from config import reload as config_reload
 from src.ingestion import DocumentIngestion
 from src.rag import RAGApplication
 
+logger = get_logger("app")
+
+# Configure structured logging as soon as the module is imported.
+setup_logging(level=os.getenv("LOG_LEVEL", "info"))
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
     Initialize RAG components once when FastAPI starts.
+
+    Runs in degraded mode when no LLM backend (Ollama/vLLM) is reachable:
+    auth, documents, health checks, and metrics all work, but chat endpoints
+    return a clear "LLM backend unavailable" error.
     """
 
-    print("[STARTUP] Initializing document ingestion...")
-
+    logger.info("Initialising document ingestion...")
     ingestion = DocumentIngestion()
 
     # Store the ingestion service for document management APIs.
@@ -50,8 +67,7 @@ async def lifespan(app: FastAPI):
     # legacy documents or change the existing index.
     app.state.vector_store = ingestion.vector_store
 
-    print("[STARTUP] Initializing chat memory (SQLite)...")
-
+    logger.info("Initialising chat memory (SQLite)...")
     chat_memory = ChatMemory(db_path=os.getenv("CHAT_HISTORY_DB_PATH"))
     app.state.chat_memory = chat_memory
 
@@ -66,30 +82,60 @@ async def lifespan(app: FastAPI):
     )
     app.state.response_cache = response_cache
     if response_cache is not None:
-        print(
-            f"[STARTUP] In-memory response cache enabled (TTL={response_cache.ttl_seconds}s)."
+        logger.info(
+            "In-memory response cache enabled",
+            extra={"ttl_seconds": response_cache.ttl_seconds},
         )
     else:
-        print("[STARTUP] In-memory response cache disabled.")
+        logger.info("In-memory response cache disabled.")
 
     # Store secret key for LLM config encryption
     app.state.secret_key = os.getenv(
         "SECRET_KEY", "default-secret-change-me-in-production"
     )
 
-    print("[STARTUP] Initializing RAG application...")
+    # --- Rate limiter (local, in-memory) ---
+    init_rate_limiter(
+        rate=float(os.getenv("RATE_LIMIT_REQUESTS_PER_MINUTE", "60")) / 60.0,
+        capacity=int(os.getenv("RATE_LIMIT_REQUESTS_PER_MINUTE", "60")),
+    )
+    logger.info(
+        "Rate limiter initialised",
+        extra={
+            "requests_per_minute": os.getenv("RATE_LIMIT_REQUESTS_PER_MINUTE", "60")
+        },
+    )
 
-    rag_application = RAGApplication(ingestion.vector_store)
+    # --- Circuit breaker for LLM backend calls ---
+    init_llm_circuit_breaker(
+        failure_threshold=int(os.getenv("CIRCUIT_FAILURE_THRESHOLD", "5")),
+        open_duration=float(os.getenv("CIRCUIT_OPEN_DURATION", "30")),
+    )
 
-    print("[STARTUP] Initializing RAG service...")
+    # --- RAG application & service (may be None in degraded mode) ---
+    rag_application = None
+    rag_service = None
+    try:
+        logger.info("Initialising RAG application...")
+        rag_application = RAGApplication(ingestion.vector_store)
+        logger.info("Initialising RAG service...")
+        rag_service = RAGService(rag_application)
+        logger.info("RAG service initialised successfully!")
+    except Exception as exc:
+        logger.exception(
+            "RAG service failed to initialise — running in degraded mode",
+            extra={"error": str(exc)},
+        )
+        app.state.rag_degraded = True
+    else:
+        app.state.rag_degraded = False
 
-    app.state.rag_service = RAGService(rag_application)
-
-    print("[STARTUP] RAG service initialized successfully!")
+    app.state.rag_application = rag_application
+    app.state.rag_service = rag_service
 
     yield
 
-    print("[SHUTDOWN] FastAPI shutting down...")
+    logger.info("FastAPI shutting down...")
 
 
 app = FastAPI(
@@ -159,6 +205,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# --- Observability middleware (order matters: outermost first) ---
+app.add_middleware(RequestTimingMiddleware)       # outermost: measures total time
+app.add_middleware(RateLimitMiddleware)             # rate limit on mutating endpoints
+app.add_middleware(CorrelationIdMiddleware)         # correlation ID + request logging
 
 
 @app.middleware("http")
@@ -259,16 +310,33 @@ def health(request: Request):
 
     all_healthy = chromadb_status == "healthy" and memory_status == "healthy"
 
+    # Circuit breaker state for LLM backend.
+    cb_state = "n/a"
+    cb_failures = 0
+    if llm_circuit_breaker is not None:
+        cb_state = llm_circuit_breaker.state.value
+        cb_failures = llm_circuit_breaker.failures
+
+    # Rate limiter status.
+    rate_limit_status = "disabled"
+    if rate_limiter is not None:
+        rate_limit_status = "enabled"
+
     # LLM is optional — users can add their own model via the UI.
     # The backend starts in degraded mode without an LLM backend configured.
+    degraded = getattr(request.app.state, "rag_degraded", False)
     return JSONResponse(
         status_code=200,
         content={
-            "status": "healthy" if all_healthy else "degraded",
+            "status": "healthy" if all_healthy and not degraded else "degraded",
+            "degraded": degraded,
             "llm": llm_status,
             "llm_backend": "ollama" if config.use_ollama else "vllm",
+            "circuit_breaker": cb_state,
+            "circuit_breaker_failures": cb_failures,
             "chromadb": chromadb_status,
             "chat_memory": memory_status,
+            "rate_limit": rate_limit_status,
         },
     )
 

@@ -407,6 +407,30 @@ export async function fetchMetricsBySource() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Semantic Cache                                                     */
+/* ------------------------------------------------------------------ */
+
+export async function fetchSemanticCacheStats() {
+  return request("/api/cache/semantic/stats");
+}
+
+export async function clearSemanticCache() {
+  return request("/api/cache/semantic/clear", { method: "POST" });
+}
+
+/* ------------------------------------------------------------------ */
+/* Retrieval Evaluation                                               */
+/* ------------------------------------------------------------------ */
+
+export async function runRetrievalEvaluation(k = 5, searchMode = "mmr", dataset = null) {
+  const params = new URLSearchParams();
+  params.append("k", String(k));
+  params.append("search_mode", searchMode);
+  if (dataset) params.append("dataset", dataset);
+  return request(`/api/eval/retrieve?${params}`, { method: "POST" });
+}
+
+/* ------------------------------------------------------------------ */
 /* Evaluation                                                         */
 /* ------------------------------------------------------------------ */
 

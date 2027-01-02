@@ -544,11 +544,12 @@ async def _index_document_background(
             )
 
         result = await run_in_threadpool(
-            ingestion.index_document,
+            ingestion.index_document_with_parents,
             file_path,
             document_id,
             "upload",
             folder_id,
+            2400,  # parent_chunk_size
             progress_callback,
         )
 

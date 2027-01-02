@@ -19,6 +19,8 @@ export function ConfigurationPanel({
   setAgentMode,
   temperature,
   setTemperature,
+  useQueryExpansion,
+  setUseQueryExpansion,
   documentsLoading,
   documentsError,
   documentLanguage,
@@ -124,6 +126,15 @@ export function ConfigurationPanel({
               type="checkbox"
               checked={agentMode}
               onChange={(event) => setAgentMode(event.target.checked)}
+            />
+          </label>
+
+          <label className="setting-toggle">
+            <span>Query expansion (multi-query RRF)</span>
+            <input
+              type="checkbox"
+              checked={useQueryExpansion}
+              onChange={(event) => setUseQueryExpansion(event.target.checked)}
             />
           </label>
         </div>

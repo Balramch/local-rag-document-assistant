@@ -38,6 +38,7 @@ services:
       - chroma_data:/chroma_db
       - upload_data:/app/uploads
       - chat_memory_data:/app/chat_memory
+      - hf_cache:/root/.cache/huggingface
       - ./data:/data:ro
 
     environment:
@@ -51,6 +52,9 @@ services:
       CHROMA_DIR: /chroma_db
       DATA_DIR: /data
       UPLOAD_DIR: /app/uploads
+
+      # HuggingFace cache directory (persisted across restarts via volume).
+      HF_HOME: /root/.cache/huggingface
 
       # vLLM-metal running natively on the host (macOS Metal GPU)
       # Reachable from the backend container via host.docker.internal
@@ -92,7 +96,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 10m
+      start_period: 30m
 
     networks:
       - rag_network
@@ -148,3 +152,4 @@ volumes:
   chroma_data:
   upload_data:
   chat_memory_data:
+  hf_cache:

@@ -41,6 +41,9 @@ import {
   updateCurrentUser,
   fetchUploadStatus,
   fetchLLMConfig,
+  fetchSemanticCacheStats,
+  clearSemanticCache,
+  runRetrievalEvaluation,
 } from "./api";
 import Sidebar from "./components/Sidebar";
 import Message from "./components/Message";
@@ -202,6 +205,7 @@ function App() {
   const [topK, setTopK] = useState(8);
   const [rerankingEnabled, setRerankingEnabled] = useState(true);
   const [agentMode, setAgentMode] = useState(false);
+  const [useQueryExpansion, setUseQueryExpansion] = useState(true);
 
   // Generation Settings
   const [temperature, setTemperature] = useState(0);
@@ -2209,6 +2213,8 @@ function App() {
                 setRerankingEnabled={setRerankingEnabled}
                 agentMode={agentMode}
                 setAgentMode={setAgentMode}
+                useQueryExpansion={useQueryExpansion}
+                setUseQueryExpansion={setUseQueryExpansion}
                 temperature={temperature}
                 setTemperature={setTemperature}
                 documentLanguage={documentLanguage}

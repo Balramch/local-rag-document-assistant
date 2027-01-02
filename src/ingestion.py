@@ -10,6 +10,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 
 from config import config
+from src.parent_retrieval import ParentDocumentIndex
 
 try:
     from rank_bm25 import BM25Okapi
@@ -147,12 +148,24 @@ class DocumentIngestion:
         vector_k: int = 20,
         bm25_k: int = 20,
         filter_conditions: dict | None = None,
+        vector_weight: float = 0.6,
+        bm25_weight: float = 0.4,
     ) -> list:
         """
         Hybrid search combining ChromaDB vector search with BM25.
 
-        Uses Reciprocal Rank Fusion (RRF) to merge results.
+        Uses weighted Reciprocal Rank Fusion (RRF) to merge results.
+        ``vector_weight`` and ``bm25_weight`` control the relative
+        contribution of each retriever (should sum to 1.0).
         """
+
+        # Normalize weights so they sum to 1.0.
+        total_weight = vector_weight + bm25_weight
+        if total_weight <= 0:
+            vector_weight, bm25_weight = 0.6, 0.4
+        else:
+            vector_weight = vector_weight / total_weight
+            bm25_weight = bm25_weight / total_weight
 
         # Vector search via ChromaDB
         if filter_conditions:
@@ -223,7 +236,7 @@ class DocumentIngestion:
 
             bm25_rank[chroma_id or id(doc)] = rank
 
-        # Reciprocal Rank Fusion
+        # Weighted Reciprocal Rank Fusion
         rrf_k = 60  # RRF constant
 
         all_candidates = {}
@@ -260,17 +273,21 @@ class DocumentIngestion:
 
             all_candidates[key]["bm25_rank"] = rank
 
-        # Calculate RRF scores
+        # Calculate weighted RRF scores
         rrf_scored = []
 
         for key, candidate in all_candidates.items():
             rrf_score = 0.0
 
             if candidate["vector_rank"]:
-                rrf_score += 1.0 / (rrf_k + candidate["vector_rank"])
+                rrf_score += (
+                    vector_weight * 1.0 / (rrf_k + candidate["vector_rank"])
+                )
 
             if candidate["bm25_rank"]:
-                rrf_score += 1.0 / (rrf_k + candidate["bm25_rank"])
+                rrf_score += (
+                    bm25_weight * 1.0 / (rrf_k + candidate["bm25_rank"])
+                )
 
             rrf_scored.append((candidate["document"], rrf_score))
 
@@ -456,6 +473,31 @@ class DocumentIngestion:
             "chunks": len(chunks),
             "status": "indexed",
         }
+
+    def index_document_with_parents(
+        self,
+        file_path,
+        document_id=None,
+        origin="upload",
+        folder_id=None,
+        parent_chunk_size=2400,
+        progress_callback=None,
+    ):
+        """Index a document with both small chunks (retrieval) and parent
+        documents (generation context).
+
+        Delegates to ``ParentDocumentIndex``. Returns the same status
+        dict shape as ``index_document`` plus a ``parents`` count.
+        """
+        parent_index = ParentDocumentIndex(self)
+        return parent_index.index_document_with_parents(
+            file_path=file_path,
+            document_id=document_id,
+            origin=origin,
+            folder_id=folder_id,
+            parent_chunk_size=parent_chunk_size,
+            progress_callback=progress_callback,
+        )
 
     def list_documents(self):
 

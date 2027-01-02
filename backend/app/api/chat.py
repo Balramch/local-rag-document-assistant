@@ -339,6 +339,7 @@ async def _sse_event_stream(
                 document_language=request.document_language,
                 app=app_request.app,
                 user_llm_config=user_llm_config,
+                use_query_expansion=request.use_query_expansion,
             ):
                 if latency_info is not None:
                     final_latency = latency_info
@@ -606,6 +607,16 @@ async def chat(request: ChatRequest, app_request: Request):
     rag_service = app_request.app.state.rag_service
 
     if rag_service is None:
+        if getattr(app_request.app.state, "rag_degraded", False):
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "RAG service is running in degraded mode: no LLM backend "
+                    "(Ollama/vLLM) is configured or reachable. Document upload, "
+                    "auth, and chat history still work, but chat generation is "
+                    "unavailable until an LLM backend is started."
+                ),
+            )
         raise HTTPException(status_code=503, detail="RAG service is not initialized.")
 
     memory = _get_memory(app_request)
@@ -687,6 +698,7 @@ async def chat(request: ChatRequest, app_request: Request):
                 agent_mode=request.agent_mode,
                 document_language=request.document_language,
                 user_llm_config=user_llm_config,
+                use_query_expansion=request.use_query_expansion,
             )
             if cache is not None:
                 cache.set(cache_payload, answer, sources, latency_info)
@@ -892,6 +904,16 @@ async def chat_stream(request: ChatRequest, app_request: Request):
     rag_service = app_request.app.state.rag_service
 
     if rag_service is None:
+        if getattr(app_request.app.state, "rag_degraded", False):
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "RAG service is running in degraded mode: no LLM backend "
+                    "(Ollama/vLLM) is configured or reachable. Document upload, "
+                    "auth, and chat history still work, but chat generation is "
+                    "unavailable until an LLM backend is started."
+                ),
+            )
         raise HTTPException(status_code=503, detail="RAG service is not initialized.")
 
     memory = _get_memory(app_request)
@@ -1058,6 +1080,39 @@ async def run_evaluation(background_tasks, retrieval_only: bool = False):
     return {
         "message": "Evaluation started in background",
         "retrieval_only": retrieval_only,
+    }
+
+
+@router.post("/eval/retrieve")
+async def run_retrieval_evaluation(
+    background_tasks,
+    k: int = 5,
+    search_mode: str = "mmr",
+    dataset: str | None = None,
+):
+
+    import subprocess
+    import sys
+
+    cmd = [sys.executable, "scripts/eval_retrieval.py", "--k", str(k)]
+
+    if search_mode:
+        cmd.extend(["--search-mode", search_mode])
+
+    if dataset:
+        cmd.extend(["--dataset", dataset])
+
+    output_path = "evaluation/retrieval_eval_results.json"
+    cmd.extend(["--output", output_path])
+
+    background_tasks.add_task(subprocess.run, cmd, capture_output=True, text=True)
+
+    return {
+        "message": "Retrieval evaluation started in background",
+        "k": k,
+        "search_mode": search_mode,
+        "dataset": dataset,
+        "output_file": output_path,
     }
 
 
