@@ -57,6 +57,7 @@ services:
   # Backend — FastAPI RAG API
   # ----------------------------------------------------------
   backend:
+    image: ${BACKEND_IMAGE:-local-rag-backend}:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile.backend.prod
@@ -150,6 +151,7 @@ services:
   # Frontend — React SPA served by Nginx
   # ----------------------------------------------------------
   frontend:
+    image: ${FRONTEND_IMAGE:-local-rag-frontend}:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile.frontend.prod
