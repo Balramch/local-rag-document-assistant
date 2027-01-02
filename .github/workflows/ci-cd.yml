@@ -133,7 +133,7 @@ jobs:
           file: Dockerfile.frontend.prod
           push: true
           build-args: |
-            VITE_API_BASE_URL=/api
+            VITE_API_BASE_URL=
           tags: |
             ghcr.io/${{ steps.image.outputs.owner }}/local-rag-frontend:${{ github.sha }}
             ghcr.io/${{ steps.image.outputs.owner }}/local-rag-frontend:latest
@@ -270,7 +270,7 @@ jobs:
           PORT=8001
           WORKERS=1
 
-          VITE_API_BASE_URL=/api
+          VITE_API_BASE_URL=
 
           VLLM_BASE_URL=
           VLLM_MODEL=

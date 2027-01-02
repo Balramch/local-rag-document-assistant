@@ -36,8 +36,11 @@ export function DocumentPreviewModal({
 
   // Construct the file-serving URL for PDFs (and other binary files).
   // The backend serves files at /api/documents/{document_id}/file.
-  const apiBase =
+  const configuredApiBase =
     import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8001";
+  const apiBase = configuredApiBase
+    .replace(/\/+$/, "")
+    .replace(/\/api$/, "");
   const fileUrl = `${apiBase}/api/documents/${document.document_id}/file`;
 
   const isPdf = extension === ".pdf";

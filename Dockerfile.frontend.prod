@@ -13,7 +13,8 @@ WORKDIR /app
 
 # Build-time API configuration
 # Set at runtime via Nginx subfilter or use relative proxy through Nginx.
-ENV VITE_API_BASE_URL="/api"
+ARG VITE_API_BASE_URL=""
+ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 
 # Copy dependency manifests first for Docker layer caching
 COPY frontend/package.json frontend/package-lock.json ./
