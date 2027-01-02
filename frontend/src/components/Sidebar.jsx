@@ -56,6 +56,12 @@ export function Sidebar({
     String(chat.title || "").toLowerCase().includes(normalizedChatSearch)
   );
 
+  function closeMobileNavigation() {
+    if (window.matchMedia("(max-width: 700px)").matches) {
+      onClose();
+    }
+  }
+
   return (
     <aside className="sidebar">
       {/* Sidebar Header */}
@@ -79,7 +85,13 @@ export function Sidebar({
       </div>
 
       {/* New Chat */}
-      <button className="new-chat-button" onClick={onNewChat}>
+      <button
+        className="new-chat-button"
+        onClick={() => {
+          onNewChat();
+          closeMobileNavigation();
+        }}
+      >
         <Plus size={18} />
         <span>New chat</span>
       </button>
@@ -101,6 +113,7 @@ export function Sidebar({
               onChange={(event) => {
                 const val = event.target.value;
                 onFolderChange(val === "" ? null : val);
+                closeMobileNavigation();
               }}
             >
               <option value="">All Documents</option>
@@ -306,7 +319,10 @@ export function Sidebar({
                   className={`history-item ${
                     activeChat === chat.id ? "selected" : ""
                   }`}
-                  onClick={() => onSelectChat(chat.id)}
+                  onClick={() => {
+                    onSelectChat(chat.id);
+                    closeMobileNavigation();
+                  }}
                   title={chat.title}
                 >
                   <MessageSquare size={15} />
@@ -350,7 +366,10 @@ export function Sidebar({
         <button
           type="button"
           className={`profile-button ${userPage === "profile" ? "active" : ""}`}
-          onClick={() => onOpenUserPage("profile")}
+          onClick={() => {
+            onOpenUserPage("profile");
+            closeMobileNavigation();
+          }}
           aria-current={userPage === "profile" ? "page" : undefined}
         >
           <div className="avatar small-avatar">
@@ -366,7 +385,10 @@ export function Sidebar({
             className={`profile-settings-button ${
               userPage === "users" ? "active" : ""
             }`}
-            onClick={() => onOpenUserPage("users")}
+            onClick={() => {
+              onOpenUserPage("users");
+              closeMobileNavigation();
+            }}
             aria-current={userPage === "users" ? "page" : undefined}
           >
             <Users size={16} />
@@ -378,7 +400,10 @@ export function Sidebar({
           className={`profile-settings-button ${
             userPage === "settings" ? "active" : ""
           }`}
-          onClick={() => onOpenUserPage("settings")}
+          onClick={() => {
+            onOpenUserPage("settings");
+            closeMobileNavigation();
+          }}
           aria-current={userPage === "settings" ? "page" : undefined}
         >
           <Settings size={16} />

@@ -146,7 +146,9 @@ function App() {
   const [pendingFile, setPendingFile] = useState(null);
 
   // Sidebar and Settings
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    window.matchMedia("(min-width: 701px)").matches
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [metricsOpen, setMetricsOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -1730,6 +1732,14 @@ function App() {
           onLogout={handleLogout}
         />
       )}
+      {sidebarOpen && (
+        <button
+          type="button"
+          className="sidebar-backdrop"
+          onClick={() => setSidebarOpen(false)}
+          aria-label="Close navigation menu"
+        />
+      )}
 
       {/* Main Application */}
       <main className="main-area">
@@ -1878,7 +1888,9 @@ function App() {
             }}
           />
         ) : (
-          <section className="chat-container">
+          <section
+            className={`chat-container${messages.length ? " has-messages" : ""}`}
+          >
           {/* Chat Heading */}
           <div className="chat-heading">
             <div className="heading-icon">
