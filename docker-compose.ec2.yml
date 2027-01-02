@@ -58,6 +58,7 @@ services:
   # ----------------------------------------------------------
   backend:
     image: ${BACKEND_IMAGE:-local-rag-backend}:${IMAGE_TAG:-latest}
+    pull_policy: always
     build:
       context: .
       dockerfile: Dockerfile.backend.prod
@@ -152,6 +153,7 @@ services:
   # ----------------------------------------------------------
   frontend:
     image: ${FRONTEND_IMAGE:-local-rag-frontend}:${IMAGE_TAG:-latest}
+    pull_policy: always
     build:
       context: .
       dockerfile: Dockerfile.frontend.prod

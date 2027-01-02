@@ -430,7 +430,7 @@ jobs:
 
           echo "Starting production services..."
 
-          $COMPOSE up -d --remove-orphans
+          $COMPOSE up -d --pull always --force-recreate --remove-orphans backend frontend redis
 
           # -------------------------------------------------
           # BACKEND HEALTH CHECK
