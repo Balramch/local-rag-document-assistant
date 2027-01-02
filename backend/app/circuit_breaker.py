@@ -73,9 +73,7 @@ class CircuitBreaker:
     def _record_failure(self) -> None:
         with self._lock:
             self._failures += 1
-            if self._state == CircuitState.HALF_OPEN:
-                self._open()
-            elif self._failures >= self.failure_threshold:
+            if self._state == CircuitState.HALF_OPEN or self._failures >= self.failure_threshold:
                 self._open()
 
     def _record_success(self) -> None:
@@ -92,13 +90,12 @@ class CircuitBreaker:
     @property
     def state(self) -> CircuitState:
         with self._lock:
-            if self._state == CircuitState.OPEN:
-                if (
-                    self._opened_at is not None
-                    and time.monotonic() - self._opened_at >= self.open_duration
-                ):
-                    self._state = CircuitState.HALF_OPEN
-                    self._half_open_calls = 0
+            if self._state == CircuitState.OPEN and (
+                self._opened_at is not None
+                and time.monotonic() - self._opened_at >= self.open_duration
+            ):
+                self._state = CircuitState.HALF_OPEN
+                self._half_open_calls = 0
             return self._state
 
     @property

@@ -6,14 +6,13 @@ All middleware is added to the FastAPI app in ``backend/app/main.py``.
 from __future__ import annotations
 
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from backend.app.logging import get_correlation_id, set_correlation_id
-from backend.app.logging import get_logger
+from backend.app.logging import get_logger, set_correlation_id
 from backend.app.rate_limit import rate_limiter
 
 logger = get_logger("middleware")

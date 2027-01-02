@@ -8,15 +8,6 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from backend.app.circuit_breaker import init_llm_circuit_breaker, llm_circuit_breaker
-from backend.app.logging import get_logger, setup_logging
-from backend.app.middleware import (
-    CorrelationIdMiddleware,
-    RateLimitMiddleware,
-    RequestTimingMiddleware,
-)
-from backend.app.rate_limit import init_rate_limiter, rate_limiter
-
 from backend.app.api.auth import router as auth_router
 from backend.app.api.cache import router as cache_router
 from backend.app.api.chat import router as chat_router
@@ -25,6 +16,8 @@ from backend.app.api.llm_config import router as llm_config_router
 from backend.app.api.models import router as models_router
 from backend.app.api.users import router as users_router
 from backend.app.cache import ResponseCache
+from backend.app.circuit_breaker import init_llm_circuit_breaker, llm_circuit_breaker
+from backend.app.logging import get_logger, setup_logging
 from backend.app.memory import ChatMemory
 from backend.app.metrics import (
     HTTP_REQUEST_DURATION_SECONDS,
@@ -33,6 +26,12 @@ from backend.app.metrics import (
     _histogram,
     prometheus_output,
 )
+from backend.app.middleware import (
+    CorrelationIdMiddleware,
+    RateLimitMiddleware,
+    RequestTimingMiddleware,
+)
+from backend.app.rate_limit import init_rate_limiter, rate_limiter
 from backend.app.security import hash_auth_token, require_admin
 from backend.app.services.rag_service import RAGService
 from config import config

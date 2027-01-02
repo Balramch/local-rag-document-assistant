@@ -9,7 +9,6 @@ from __future__ import annotations
 import contextvars
 import logging
 import sys
-import uuid
 from typing import Any
 
 # Correlation ID is propagated across the request lifecycle via a context var

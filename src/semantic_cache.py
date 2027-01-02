@@ -10,12 +10,9 @@ embedding. Works with or without an LLM backend.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any
 
 from chromadb import Collection
 from langchain_core.documents import Document
@@ -46,7 +43,7 @@ class CachedAnswer:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "CachedAnswer":
+    def from_dict(cls, data: dict) -> CachedAnswer:
         return cls(
             question=data["question"],
             answer=data["answer"],

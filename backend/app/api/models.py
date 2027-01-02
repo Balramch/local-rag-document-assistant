@@ -2,7 +2,7 @@ import json
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 
 from config import config
 

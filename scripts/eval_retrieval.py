@@ -19,13 +19,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import time
 from pathlib import Path
 
 # Ensure project root is on sys.path when run as a script.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.ingestion import DocumentIngestion  # noqa: E402
+from src.ingestion import DocumentIngestion
 
 
 def load_golden_dataset(path: Path) -> list[dict]:

@@ -7,8 +7,6 @@ from sentence_transformers import CrossEncoder
 
 from config import (
     ENABLE_QUERY_EXPANSION,
-    HYBRID_BM25_WEIGHT,
-    HYBRID_VECTOR_WEIGHT,
     MAX_RETRIEVAL_CHUNKS,
     MAX_RETRIEVAL_TOKENS,
     QUERY_EXPANSION_VARIANTS,
@@ -16,7 +14,7 @@ from config import (
     estimate_tokens,
 )
 from src.parent_retrieval import ParentDocumentIndex
-from src.query_expansion import multi_query_retrieve, expand_query
+from src.query_expansion import multi_query_retrieve
 
 # ==========================================
 # Configuration
@@ -389,7 +387,7 @@ class RAGApplication:
                 mmr_lambda=MMR_LAMBDA,
             )
             # Expand retrieved chunks to parent documents.
-            parent_docs, parent_latency = (
+            parent_docs, _parent_latency = (
                 self.parent_index.expand_chunks_to_parents(
                     chunk_docs, max_parent_tokens=max_parent_tokens
                 )

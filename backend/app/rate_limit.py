@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import time
 from threading import Lock
-from typing import Dict
 
 
 class TokenBucket:
@@ -47,7 +46,7 @@ class RateLimiter:
     def __init__(self, default_rate: float = 10.0, default_capacity: int = 20) -> None:
         self.default_rate = default_rate
         self.default_capacity = default_capacity
-        self._buckets: Dict[str, TokenBucket] = {}
+        self._buckets: dict[str, TokenBucket] = {}
         self._lock = Lock()
 
     def _get_bucket(self, key: str) -> TokenBucket:
