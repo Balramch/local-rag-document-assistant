@@ -65,6 +65,7 @@ class ParentDocumentIndex:
         folder_id: str | None = None,
         parent_chunk_size: int = 2400,
         progress_callback=None,
+        stage_callback=None,
     ) -> dict:
         """Index a document with both small chunks and parent documents.
 
@@ -79,6 +80,8 @@ class ParentDocumentIndex:
         if document_id is None:
             document_id = str(uuid.uuid4())
 
+        if stage_callback:
+            stage_callback("extracting")
         extracted_documents = self.ingestion.extract_document(file_path)
 
         full_content = "\n".join(
@@ -86,31 +89,17 @@ class ParentDocumentIndex:
         )
         document_hash = self.ingestion.calculate_hash(full_content)
 
-        # Avoid re-embedding an unchanged document.
+        if stage_callback:
+            stage_callback("checking_existing")
         existing = self.vector_store.get(
             where={"document_id": document_id}, include=["metadatas"]
         )
         existing_metadata = existing.get("metadatas") or []
-
-        if existing_metadata:
-            existing_hash = existing_metadata[0].get("document_hash")
-            if existing_hash == document_hash:
-                if progress_callback:
-                    progress_callback(100, 0, 0)
-                return {
-                    "document_id": document_id,
-                    "source": file_path.name,
-                    "chunks": 0,
-                    "parents": 0,
-                    "status": "unchanged",
-                }
-
-        # Remove old chunks/parents for this document.
-        old_ids = existing.get("ids") or []
-        if old_ids:
-            self.vector_store.delete(ids=old_ids)
+        existing_ids = existing.get("ids") or []
 
         # Build parent documents from extracted pages/sections.
+        if stage_callback:
+            stage_callback("chunking")
         parents: list[ParentDocument] = []
         for extracted in extracted_documents:
             content = extracted.page_content.strip()
@@ -182,6 +171,43 @@ class ParentDocumentIndex:
         if not chunks:
             raise ValueError("Document produced no text chunks.")
 
+        from src.ingestion import EMBEDDING_BATCH_SIZE
+
+        complete_existing_index = (
+            len(existing_metadata) == len(existing_ids) == len(parents) + len(chunks)
+            and all(
+                metadata and metadata.get("document_hash") == document_hash
+                for metadata in existing_metadata
+            )
+            and sum(
+                metadata.get("chunk_type") == self.CHUNK_TYPE_PARENT
+                for metadata in existing_metadata
+                if metadata
+            )
+            == len(parents)
+            and sum(
+                metadata.get("chunk_type") == self.CHUNK_TYPE_CHUNK
+                for metadata in existing_metadata
+                if metadata
+            )
+            == len(chunks)
+        )
+        if complete_existing_index:
+            if progress_callback:
+                progress_callback(100, len(chunks), len(chunks))
+            if stage_callback:
+                stage_callback("saving")
+            return {
+                "document_id": document_id,
+                "source": file_path.name,
+                "chunks": len(chunks),
+                "parents": len(parents),
+                "status": "unchanged",
+            }
+
+        if existing_ids:
+            self.vector_store.delete(ids=existing_ids)
+
         # Add parents first (so chunks can reference them).
         parent_docs = [
             Document(
@@ -192,8 +218,14 @@ class ParentDocumentIndex:
         ]
         parent_ids = [p.parent_id for p in parents]
 
-        if parent_docs:
-            self.vector_store.add_documents(documents=parent_docs, ids=parent_ids)
+        if stage_callback:
+            stage_callback("embedding_parents")
+        for batch_start in range(0, len(parent_docs), EMBEDDING_BATCH_SIZE):
+            batch_end = min(batch_start + EMBEDDING_BATCH_SIZE, len(parent_docs))
+            self.vector_store.add_documents(
+                documents=parent_docs[batch_start:batch_end],
+                ids=parent_ids[batch_start:batch_end],
+            )
 
         # Add chunks in batches.
         chunk_docs = [
@@ -206,7 +238,8 @@ class ParentDocumentIndex:
         chunk_ids = [c.chunk_id for c in chunks]
 
         total_chunks = len(chunk_docs)
-        from src.ingestion import EMBEDDING_BATCH_SIZE
+        if stage_callback:
+            stage_callback("embedding_chunks")
 
         for batch_start in range(0, total_chunks, EMBEDDING_BATCH_SIZE):
             batch_end = min(batch_start + EMBEDDING_BATCH_SIZE, total_chunks)
@@ -219,6 +252,8 @@ class ParentDocumentIndex:
                 progress = int((batch_end / total_chunks) * 100)
                 progress_callback(progress, batch_end, total_chunks)
 
+        if stage_callback:
+            stage_callback("saving")
         try:
             self.vector_store.persist()
         except Exception:  # noqa: S110, BLE001

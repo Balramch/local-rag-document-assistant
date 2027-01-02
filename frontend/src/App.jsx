@@ -1064,10 +1064,12 @@ function App() {
           const documentsRefreshed = await refreshDocuments(result.document_id);
           const foldersRefreshed = await fetchFoldersData();
 
+          const completionMessage =
+            status.stage === "unchanged"
+              ? `"${fileName}" is unchanged and is already indexed in "${folderName}".`
+              : `${result.source || fileName} uploaded successfully to "${folderName}" (${status.chunks} chunks indexed).`;
           setUploadMessageState(
-            `${result.source || fileName} uploaded successfully to "${folderName}" (${
-              status.chunks
-            } chunks indexed).${
+            `${completionMessage}${
               documentsRefreshed && foldersRefreshed
                 ? ""
                 : " The lists could not be refreshed."
@@ -1080,14 +1082,34 @@ function App() {
           throw new Error(status.error || "Indexing failed.");
         }
 
-        if (status.status === "received") {
-          setUploadStage("Reading document and preparing its index...");
-        } else if (status.status === "indexing") {
-          const totalChunks = status.total_chunks || 0;
+        if (status.status === "queued") {
           setUploadStage(
-            totalChunks > 0
-              ? `Indexing chunks ${status.chunks || 0} of ${totalChunks}...`
-              : "Indexing document..."
+            status.queue_position
+              ? `Waiting in queue (position ${status.queue_position})...`
+              : "Waiting in the indexing queue..."
+          );
+        } else if (
+          status.status === "received" ||
+          status.status === "processing" ||
+          status.status === "indexing"
+        ) {
+          const totalChunks = status.total_chunks || 0;
+          const stageLabels = {
+            extracting: "Extracting document text...",
+            checking_existing: "Checking for unchanged content...",
+            chunking: "Preparing document chunks...",
+            embedding_parents: "Embedding document sections...",
+            embedding_chunks:
+              totalChunks > 0
+                ? `Indexing chunks ${status.chunks || 0} of ${totalChunks}...`
+                : "Indexing document chunks...",
+            saving: "Saving the search index...",
+          };
+          setUploadStage(
+            stageLabels[status.stage] ||
+              (status.status === "indexing"
+                ? "Indexing document..."
+                : "Preparing document...")
           );
         } else {
           throw new Error("The server returned an unknown upload status.");

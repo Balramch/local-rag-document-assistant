@@ -1,4 +1,4 @@
-import asyncio
+import hashlib
 import logging
 import shutil
 import uuid
@@ -35,31 +35,10 @@ ALLOWED_EXTENSIONS = {
 MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
 MAX_PREVIEW_CHARACTERS = 100_000
 
-# ---------------------------------------------------------------------------
-# Upload status tracking (in-memory, survives within a single backend process)
-# ---------------------------------------------------------------------------
-
-_upload_status_store: dict[str, dict] = {}
-_upload_status_lock = Lock()
-
 # In-memory cache for document preview results to avoid re-extracting
 # (and re-parsing PDFs etc.) on every preview open.
 _preview_cache: dict[str, dict] = {}
 _preview_cache_lock = Lock()
-
-
-def _set_upload_status(upload_id: str, **fields) -> None:
-    with _upload_status_lock:
-        entry = _upload_status_store.get(upload_id, {})
-        entry.update(fields)
-        entry["upload_id"] = upload_id
-        _upload_status_store[upload_id] = entry
-
-
-def _get_upload_status(upload_id: str) -> dict | None:
-    with _upload_status_lock:
-        entry = _upload_status_store.get(upload_id)
-        return dict(entry) if entry is not None else None
 
 
 def _legacy_document_pages(ingestion, source: str) -> list[dict]:
@@ -118,6 +97,29 @@ def _limit_preview_pages(pages: list[dict]) -> tuple[list[dict], bool]:
             break
 
     return preview_pages, truncated
+
+
+def _file_sha256(file_path: Path) -> str:
+    digest = hashlib.sha256()
+    with file_path.open("rb") as file:
+        while chunk := file.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _indexed_chunk_count(ingestion, document_id: str, fallback: int) -> int:
+    vector_store = getattr(ingestion, "vector_store", None)
+    if vector_store is None:
+        return fallback
+    result = vector_store.get(
+        where={"document_id": document_id},
+        include=["metadatas"],
+    )
+    metadatas = result.get("metadatas") or []
+    chunk_count = sum(
+        metadata.get("chunk_type") == "chunk" for metadata in metadatas if metadata
+    )
+    return chunk_count or fallback
 
 
 async def _delete_document_data(ingestion, document_id: str) -> dict:
@@ -383,6 +385,12 @@ async def upload_document(
             status_code=503,
             detail="Document ingestion service not initialized. Please wait and try again.",
         )
+    ingestion_queue = getattr(request.app.state, "ingestion_queue", None)
+    if ingestion_queue is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Document indexing queue is not initialized. Please wait and try again.",
+        )
     memory = _get_memory(request)
     owner_user_id = _owner_user_id(request)
     documents = await _list_owned_documents(request)
@@ -392,17 +400,16 @@ async def upload_document(
         folders = await run_in_threadpool(memory.get_folders, owner_user_id)
         if not any(folder["folder_id"] == effective_folder_id for folder in folders):
             raise HTTPException(status_code=404, detail="Folder not found.")
-    duplicate = any(
-        document.get("folder_id") == effective_folder_id
-        and Path(str(document.get("source") or "")).name.casefold()
-        == filename.casefold()
-        for document in documents
+    duplicate = next(
+        (
+            document
+            for document in documents
+            if document.get("folder_id") == effective_folder_id
+            and Path(str(document.get("source") or "")).name.casefold()
+            == filename.casefold()
+        ),
+        None,
     )
-    if duplicate:
-        raise HTTPException(
-            status_code=409,
-            detail=f'"{filename}" already exists in this folder.',
-        )
 
     document_id = str(uuid.uuid4())
     upload_id = str(uuid.uuid4())
@@ -416,7 +423,9 @@ async def upload_document(
     file_path = document_directory / filename
 
     total_size = 0
+    upload_digest = hashlib.sha256()
     ownership_added = False
+    job_created = False
 
     try:
         # Save the upload in chunks to enforce the size limit.
@@ -436,11 +445,71 @@ async def upload_document(
                     )
 
                 destination.write(chunk)
+                upload_digest.update(chunk)
 
         if total_size == 0:
             raise HTTPException(
                 status_code=400,
                 detail="The uploaded file is empty.",
+            )
+
+        if duplicate is not None:
+            existing_document_id = str(duplicate.get("document_id") or "")
+            existing_filename = Path(str(duplicate.get("source") or "")).name
+            upload_root = UPLOAD_DIR.resolve()
+            existing_directory = (upload_root / existing_document_id).resolve()
+            existing_file_path = (existing_directory / existing_filename).resolve()
+
+            if (
+                existing_document_id
+                and not existing_document_id.startswith("legacy:")
+                and Path(existing_document_id).name == existing_document_id
+                and existing_directory.parent == upload_root
+                and existing_file_path.parent == existing_directory
+                and existing_file_path.is_file()
+                and await run_in_threadpool(
+                    _file_sha256,
+                    existing_file_path,
+                )
+                == upload_digest.hexdigest()
+            ):
+                shutil.rmtree(document_directory, ignore_errors=True)
+                existing_chunks = _indexed_chunk_count(
+                    ingestion,
+                    existing_document_id,
+                    int(duplicate.get("chunks") or 0),
+                )
+                await run_in_threadpool(
+                    memory.create_ingestion_job,
+                    upload_id,
+                    existing_document_id,
+                    owner_user_id,
+                    effective_folder_id,
+                    filename,
+                    str(existing_file_path),
+                )
+                job_created = True
+                await run_in_threadpool(
+                    memory.update_ingestion_job,
+                    upload_id,
+                    {
+                        "status": "completed",
+                        "stage": "unchanged",
+                        "progress": 100,
+                        "chunks": existing_chunks,
+                        "total_chunks": existing_chunks,
+                    },
+                )
+                return {
+                    "upload_id": upload_id,
+                    "document_id": existing_document_id,
+                    "status": "completed",
+                    "message": "This unchanged document is already indexed.",
+                }
+
+            raise HTTPException(
+                status_code=409,
+                detail=f'"{filename}" already exists in this folder.',
             )
 
         await run_in_threadpool(
@@ -450,38 +519,28 @@ async def upload_document(
         )
         ownership_added = True
 
-        # Initialize upload status and start indexing in the background.
-        _set_upload_status(
+        await run_in_threadpool(
+            memory.create_ingestion_job,
             upload_id,
-            status="received",
-            progress=0,
-            filename=filename,
-            document_id=document_id,
-            chunks=0,
-            total_chunks=0,
-            error=None,
+            document_id,
+            owner_user_id,
+            effective_folder_id,
+            filename,
+            str(file_path),
         )
-
-        asyncio.create_task(
-            _index_document_background(
-                upload_id=upload_id,
-                ingestion=ingestion,
-                memory=memory,
-                document_id=document_id,
-                owner_user_id=owner_user_id,
-                folder_id=effective_folder_id,
-                file_path=file_path,
-            )
-        )
+        job_created = True
+        ingestion_queue.enqueue(upload_id)
 
         return {
             "upload_id": upload_id,
             "document_id": document_id,
-            "status": "received",
-            "message": "File received. Indexing in the background.",
+            "status": "queued",
+            "message": "File received and queued for indexing.",
         }
 
     except HTTPException:
+        if job_created:
+            await run_in_threadpool(memory.delete_ingestion_job, upload_id)
         if ownership_added:
             await run_in_threadpool(
                 memory.remove_document_owner,
@@ -497,6 +556,8 @@ async def upload_document(
     except Exception as exc:
         logger.exception("Document upload failed.")
 
+        if job_created:
+            await run_in_threadpool(memory.delete_ingestion_job, upload_id)
         if ownership_added:
             await run_in_threadpool(
                 memory.remove_document_owner,
@@ -517,30 +578,32 @@ async def upload_document(
         await file.close()
 
 
-async def _index_document_background(
-    upload_id: str,
-    ingestion,
-    memory,
-    document_id: str,
-    owner_user_id: str,
-    folder_id: str | None,
-    file_path: Path,
-):
-    """Background task to embed and index an uploaded document.
-
-    Runs the slow embedding step outside the request/response cycle so the
-    client gets an immediate response and can poll /status for progress.
-    """
+async def process_queued_upload(job: dict, ingestion, memory) -> None:
+    """Index one persisted upload job and update its progress."""
+    upload_id = job["upload_id"]
+    document_id = job["document_id"]
+    owner_user_id = job["owner_user_id"]
+    folder_id = job["folder_id"]
+    file_path = Path(job["file_path"])
 
     try:
 
-        def progress_callback(progress: int, chunks_done: int, total_chunks: int):
-            _set_upload_status(
+        def stage_callback(stage: str) -> None:
+            memory.update_ingestion_job(
                 upload_id,
-                status="indexing",
-                progress=progress,
-                chunks=chunks_done,
-                total_chunks=total_chunks,
+                {"status": "processing", "stage": stage},
+            )
+
+        def progress_callback(progress: int, chunks_done: int, total_chunks: int):
+            memory.update_ingestion_job(
+                upload_id,
+                {
+                    "status": "indexing",
+                    "stage": "embedding_chunks",
+                    "progress": progress,
+                    "chunks": chunks_done,
+                    "total_chunks": total_chunks,
+                },
             )
 
         if hasattr(ingestion, "index_document_with_parents"):
@@ -552,6 +615,7 @@ async def _index_document_background(
                 folder_id,
                 2400,  # parent_chunk_size
                 progress_callback,
+                stage_callback=stage_callback,
             )
         else:
             result = await run_in_threadpool(
@@ -563,14 +627,16 @@ async def _index_document_background(
                 progress_callback,
             )
 
-        _set_upload_status(
+        memory.update_ingestion_job(
             upload_id,
-            status="completed",
-            progress=100,
-            chunks=result.get("chunks", 0),
-            total_chunks=result.get("chunks", 0),
-            document_id=document_id,
-            error=None,
+            {
+                "status": "completed",
+                "stage": "completed",
+                "progress": 100,
+                "chunks": result.get("chunks", 0),
+                "total_chunks": result.get("chunks", 0),
+                "error": None,
+            },
         )
 
     except Exception as exc:
@@ -578,11 +644,16 @@ async def _index_document_background(
             "Background indexing failed for upload %s.",
             upload_id,
         )
-        _set_upload_status(
-            upload_id,
-            status="failed",
-            error=str(exc),
-        )
+        try:
+            memory.update_ingestion_job(
+                upload_id,
+                {"status": "failed", "stage": "failed", "error": str(exc)},
+            )
+        except Exception:
+            logger.exception(
+                "Unable to persist indexing failure for upload %s.",
+                upload_id,
+            )
         # Clean up ownership and files on failure.
         try:
             await run_in_threadpool(
@@ -590,19 +661,32 @@ async def _index_document_background(
                 document_id,
                 owner_user_id,
             )
-        except Exception:  # noqa: S110, BLE001
-            pass
-        try:
-            shutil.rmtree(Path(file_path).parent, ignore_errors=True)
-        except Exception:  # noqa: S110, BLE001
-            pass
+        except Exception:
+            logger.exception(
+                "Unable to remove ownership for failed upload %s.",
+                upload_id,
+            )
+        document_directory = file_path.parent
+        if document_directory.exists():
+            try:
+                await run_in_threadpool(shutil.rmtree, document_directory)
+            except Exception:
+                logger.exception(
+                    "Unable to remove uploaded files for failed upload %s.",
+                    upload_id,
+                )
 
 
 @router.get("/documents/upload/{upload_id}/status")
-async def upload_status(upload_id: str):
+async def upload_status(upload_id: str, request: Request):
     """Return the indexing status of an in-progress upload."""
 
-    status = _get_upload_status(upload_id)
+    memory = _get_memory(request)
+    status = await run_in_threadpool(
+        memory.get_ingestion_job_status,
+        upload_id,
+        _owner_user_id(request),
+    )
     if status is None:
         raise HTTPException(status_code=404, detail="Upload not found.")
     return status

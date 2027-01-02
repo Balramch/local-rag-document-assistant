@@ -1,4 +1,6 @@
 import asyncio
+import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,7 @@ from backend.app.api import documents
 from backend.app.api.chat import _authorized_source_ids
 from backend.app.memory import ChatMemory
 from backend.app.schemas.chat import ChatRequest
+from backend.app.services.ingestion_queue import IngestionQueue
 from backend.app.services.rag_agent import retrieve_node
 from src.ingestion import DocumentIngestion
 from src.rag import RAGApplication
@@ -31,7 +34,9 @@ class FakeIngestion:
     def list_documents(self):
         return list(self.documents)
 
-    def index_document(self, file_path, document_id, origin, folder_id, progress_callback=None):
+    def index_document(
+        self, file_path, document_id, origin, folder_id, progress_callback=None
+    ):
         document = {
             "document_id": document_id,
             "source": Path(file_path).name,
@@ -72,7 +77,6 @@ class FakeVectorStore:
 
 
 def _client(tmp_path, monkeypatch):
-    app = FastAPI()
     memory = ChatMemory(tmp_path / "chat_history.db")
     admin = memory.create_first_admin(
         "Admin",
@@ -86,6 +90,21 @@ def _client(tmp_path, monkeypatch):
         "password-hash",
     )
     ingestion = FakeIngestion()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async def process_job(job):
+            await documents.process_queued_upload(job, ingestion, memory)
+
+        queue = IngestionQueue(memory, process_job)
+        app.state.ingestion_queue = queue
+        await queue.start()
+        try:
+            yield
+        finally:
+            await queue.stop()
+
+    app = FastAPI(lifespan=lifespan)
     app.state.chat_memory = memory
     app.state.ingestion = ingestion
     app.state.rag_service = object()
@@ -102,8 +121,23 @@ def _client(tmp_path, monkeypatch):
     return TestClient(app), app, memory, ingestion, admin, second_user
 
 
+def _wait_for_upload(client, upload_id, headers=None):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        response = client.get(
+            f"/api/documents/upload/{upload_id}/status",
+            headers=headers,
+        )
+        assert response.status_code == 200
+        status = response.json()
+        if status["status"] in {"completed", "failed"}:
+            return status
+        time.sleep(0.01)
+    raise AssertionError("Upload job did not finish within 5 seconds.")
+
+
 def test_documents_and_folders_are_scoped_to_account(tmp_path, monkeypatch):
-    client, app, memory, ingestion, admin, second_user = _client(
+    client, _app, memory, ingestion, admin, second_user = _client(
         tmp_path,
         monkeypatch,
     )
@@ -121,47 +155,69 @@ def test_documents_and_folders_are_scoped_to_account(tmp_path, monkeypatch):
             json={"folder_name": "Private"},
         ).json()
 
-        assert [doc["document_id"] for doc in legacy_documents] == [
-            "legacy-document"
-        ]
-        assert client.get(
-            "/api/documents",
-            headers=second_headers,
-        ).json()["documents"] == []
-        assert client.get(
-            "/api/folders",
-            headers=second_headers,
-        ).json()["folders"] == []
-        assert client.get(
-            "/api/documents/legacy-document/preview",
-            headers=second_headers,
-        ).status_code == 404
-        assert client.delete(
-            "/api/documents/legacy-document",
-            headers=second_headers,
-        ).status_code == 404
-        assert client.delete(
-            f"/api/folders/{private_folder['folder_id']}",
-            headers=second_headers,
-        ).status_code == 404
-        assert client.post(
-            "/api/folders",
-            headers=second_headers,
-            json={
-                "folder_name": "Child",
-                "parent_folder_id": private_folder["folder_id"],
-            },
-        ).status_code == 409
-        assert client.post(
-            "/api/documents/upload",
-            headers=second_headers,
-            files={"file": ("notes.txt", b"private upload", "text/plain")},
-            data={"folder_id": private_folder["folder_id"]},
-        ).status_code == 404
-        assert client.get(
-            f"/api/folders/{private_folder['folder_id']}/documents",
-            headers=second_headers,
-        ).status_code == 404
+        assert [doc["document_id"] for doc in legacy_documents] == ["legacy-document"]
+        assert (
+            client.get(
+                "/api/documents",
+                headers=second_headers,
+            ).json()["documents"]
+            == []
+        )
+        assert (
+            client.get(
+                "/api/folders",
+                headers=second_headers,
+            ).json()["folders"]
+            == []
+        )
+        assert (
+            client.get(
+                "/api/documents/legacy-document/preview",
+                headers=second_headers,
+            ).status_code
+            == 404
+        )
+        assert (
+            client.delete(
+                "/api/documents/legacy-document",
+                headers=second_headers,
+            ).status_code
+            == 404
+        )
+        assert (
+            client.delete(
+                f"/api/folders/{private_folder['folder_id']}",
+                headers=second_headers,
+            ).status_code
+            == 404
+        )
+        assert (
+            client.post(
+                "/api/folders",
+                headers=second_headers,
+                json={
+                    "folder_name": "Child",
+                    "parent_folder_id": private_folder["folder_id"],
+                },
+            ).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                "/api/documents/upload",
+                headers=second_headers,
+                files={"file": ("notes.txt", b"private upload", "text/plain")},
+                data={"folder_id": private_folder["folder_id"]},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.get(
+                f"/api/folders/{private_folder['folder_id']}/documents",
+                headers=second_headers,
+            ).status_code
+            == 404
+        )
 
         second_folder = client.post(
             "/api/folders",
@@ -169,11 +225,14 @@ def test_documents_and_folders_are_scoped_to_account(tmp_path, monkeypatch):
             json={"folder_name": "Private"},
         )
         assert second_folder.status_code == 200
-        assert client.put(
-            f"/api/folders/{private_folder['folder_id']}",
-            headers=second_headers,
-            json={"folder_name": "Changed"},
-        ).status_code == 404
+        assert (
+            client.put(
+                f"/api/folders/{private_folder['folder_id']}",
+                headers=second_headers,
+                json={"folder_name": "Changed"},
+            ).status_code
+            == 404
+        )
 
     assert ingestion.deleted_document_ids == []
     assert memory.get_folders(admin["user_id"])[0]["folder_name"] == "Private"
@@ -184,7 +243,7 @@ def test_upload_and_chat_retrieval_cannot_cross_account_boundaries(
     tmp_path,
     monkeypatch,
 ):
-    client, app, memory, ingestion, admin, second_user = _client(
+    client, app, memory, _ingestion, admin, second_user = _client(
         tmp_path,
         monkeypatch,
     )
@@ -202,6 +261,12 @@ def test_upload_and_chat_retrieval_cannot_cross_account_boundaries(
             data={"folder_id": second_folder},
         )
         assert upload.status_code == 200
+        status = _wait_for_upload(
+            client,
+            upload.json()["upload_id"],
+            headers=second_headers,
+        )
+        assert status["status"] == "completed"
 
         second_documents = client.get(
             "/api/documents",
@@ -222,9 +287,7 @@ def test_upload_and_chat_retrieval_cannot_cross_account_boundaries(
 
     uploaded_id = upload.json()["document_id"]
     assert [doc["document_id"] for doc in second_documents] == [uploaded_id]
-    assert [doc["document_id"] for doc in admin_documents] == [
-        "legacy-document"
-    ]
+    assert [doc["document_id"] for doc in admin_documents] == ["legacy-document"]
 
     assert unauthorized_chat.status_code == 403
     assert memory.list_sessions(second_user["user_id"]) == []
@@ -264,14 +327,17 @@ def test_upload_and_chat_retrieval_cannot_cross_account_boundaries(
     ) == [uploaded_id]
 
     empty_user_request = ChatRequest(message="No documents")
-    assert asyncio.run(
-        _authorized_source_ids(
-            memory,
-            empty_user_request,
-            request,
-            "user-with-no-documents",
+    assert (
+        asyncio.run(
+            _authorized_source_ids(
+                memory,
+                empty_user_request,
+                request,
+                "user-with-no-documents",
+            )
         )
-    ) == []
+        == []
+    )
 
 
 def test_evaluation_metrics_are_scoped_to_chat_owner(tmp_path):

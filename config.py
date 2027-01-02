@@ -82,6 +82,9 @@ class AppConfig:
             os.getenv("EMBEDDING_NORMALIZE", "true").lower() == "true"
         )
     )
+    embedding_batch_size: int = field(
+        default_factory=lambda: int(os.getenv("EMBEDDING_BATCH_SIZE", "32"))
+    )
 
     # ------------------------------------------------------------------
     # Reranker settings

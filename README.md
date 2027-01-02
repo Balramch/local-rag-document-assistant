@@ -182,7 +182,12 @@ Open **http://127.0.0.1:5173**.
 ## 📖 Usage
 
 ### Upload Documents
-Drop PDFs, TXT, Markdown, or DOCX files into the upload area. Organize them into folders for targeted retrieval.
+Drop PDFs, TXT, Markdown, or DOCX files into the upload area. Organize them
+into folders for targeted retrieval. Uploads are queued and indexed in the
+background, with progress shown in the app. Re-uploading a byte-identical file
+with the same name to the same folder skips indexing. Embedding batches default
+to 32. Set `EMBEDDING_BATCH_SIZE` in the backend environment to tune the batch
+size for your available memory.
 
 ### Ask Questions
 Ask anything about your documents. Answers come with **source citations** showing which document and page the information came from.

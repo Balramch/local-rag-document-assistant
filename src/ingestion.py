@@ -30,8 +30,10 @@ EMBEDDING_MODEL = config.embedding_model
 CHUNK_SIZE = 600
 CHUNK_OVERLAP = 120
 
-# Number of chunks to embed in each batch (progress tracking).
-EMBEDDING_BATCH_SIZE = 20
+# Bound each vector-store embedding request and allow local tuning.
+EMBEDDING_BATCH_SIZE = config.embedding_batch_size
+if EMBEDDING_BATCH_SIZE < 1:
+    raise ValueError("EMBEDDING_BATCH_SIZE must be at least 1.")
 
 # Nepali (Devanagari) sentence-ending punctuation for better chunking
 NEPALI_SEPARATORS = [
@@ -395,27 +397,28 @@ class DocumentIngestion:
 
         existing_metadata = existing.get("metadatas") or []
 
-        if existing_metadata:
-            existing_hash = existing_metadata[0].get("document_hash")
-
-            if existing_hash == document_hash:
-                if progress_callback:
-                    progress_callback(100, len(existing["ids"]), len(existing["ids"]))
-
-                return {
-                    "document_id": document_id,
-                    "source": file_path.name,
-                    "chunks": len(existing["ids"]),
-                    "status": "unchanged",
-                }
-
-        # Capture old IDs before adding replacement chunks.
-        old_ids = existing.get("ids") or []
-
         chunks = self.splitter.split_documents(extracted_documents)
 
         if not chunks:
             raise ValueError("Document produced no text chunks.")
+
+        existing_ids = existing.get("ids") or []
+        if len(existing_metadata) == len(existing_ids) == len(chunks) and all(
+            metadata and metadata.get("document_hash") == document_hash
+            for metadata in existing_metadata
+        ):
+            if progress_callback:
+                progress_callback(100, len(chunks), len(chunks))
+
+            return {
+                "document_id": document_id,
+                "source": file_path.name,
+                "chunks": len(chunks),
+                "status": "unchanged",
+            }
+
+        # Capture old IDs before adding replacement chunks.
+        old_ids = existing_ids
 
         ids = []
         total_chunks = len(chunks)
@@ -478,6 +481,7 @@ class DocumentIngestion:
         folder_id=None,
         parent_chunk_size=2400,
         progress_callback=None,
+        stage_callback=None,
     ):
         """Index a document with both small chunks (retrieval) and parent
         documents (generation context).
@@ -493,6 +497,7 @@ class DocumentIngestion:
             folder_id=folder_id,
             parent_chunk_size=parent_chunk_size,
             progress_callback=progress_callback,
+            stage_callback=stage_callback,
         )
 
     def list_documents(self):

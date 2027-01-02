@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from backend.app.api.auth import router as auth_router
 from backend.app.api.cache import router as cache_router
 from backend.app.api.chat import router as chat_router
+from backend.app.api.documents import process_queued_upload
 from backend.app.api.documents import router as documents_router
 from backend.app.api.llm_config import router as llm_config_router
 from backend.app.api.models import router as models_router
@@ -33,6 +34,7 @@ from backend.app.middleware import (
 )
 from backend.app.rate_limit import init_rate_limiter, rate_limiter
 from backend.app.security import hash_auth_token, require_admin
+from backend.app.services.ingestion_queue import IngestionQueue
 from backend.app.services.rag_service import RAGService
 from config import config
 from config import reload as config_reload
@@ -69,6 +71,13 @@ async def lifespan(app: FastAPI):
     logger.info("Initialising chat memory (SQLite)...")
     chat_memory = ChatMemory(db_path=os.getenv("CHAT_HISTORY_DB_PATH"))
     app.state.chat_memory = chat_memory
+
+    async def process_upload_job(job: dict) -> None:
+        await process_queued_upload(job, ingestion, chat_memory)
+
+    ingestion_queue = IngestionQueue(chat_memory, process_upload_job)
+    app.state.ingestion_queue = ingestion_queue
+    await ingestion_queue.start()
 
     # In-memory response cache (replaces Redis for local/single-instance use).
     # Disabled when ENABLE_RESPONSE_CACHE != "true".
@@ -134,6 +143,7 @@ async def lifespan(app: FastAPI):
 
     yield
 
+    await ingestion_queue.stop()
     logger.info("FastAPI shutting down...")
 
 

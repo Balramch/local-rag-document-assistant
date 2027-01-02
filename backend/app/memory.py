@@ -79,6 +79,23 @@ class ChatMemory:
                     created_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS ingestion_jobs (
+                    upload_id TEXT PRIMARY KEY,
+                    document_id TEXT NOT NULL,
+                    owner_user_id TEXT NOT NULL,
+                    folder_id TEXT,
+                    filename TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    stage TEXT NOT NULL,
+                    progress INTEGER NOT NULL DEFAULT 0,
+                    chunks INTEGER NOT NULL DEFAULT 0,
+                    total_chunks INTEGER NOT NULL DEFAULT 0,
+                    error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS ownership_migrations (
                     migration_name TEXT PRIMARY KEY,
                     completed_at TEXT NOT NULL
@@ -110,6 +127,9 @@ class ChatMemory:
 
                 CREATE INDEX IF NOT EXISTS idx_messages_session
                     ON messages(session_id, created_at);
+
+                CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_queue
+                    ON ingestion_jobs(status, created_at, upload_id);
                 """
             )
             try:
@@ -813,6 +833,184 @@ class ChatMemory:
                 (owner_user_id,),
             ).fetchall()
         return [row["document_id"] for row in rows]
+
+    def create_ingestion_job(
+        self,
+        upload_id: str,
+        document_id: str,
+        owner_user_id: str,
+        folder_id: str | None,
+        filename: str,
+        file_path: str,
+    ) -> None:
+        now = _now()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO ingestion_jobs (
+                    upload_id, document_id, owner_user_id, folder_id,
+                    filename, file_path, status, stage, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'queued', 'queued', ?, ?)
+                """,
+                (
+                    upload_id,
+                    document_id,
+                    owner_user_id,
+                    folder_id,
+                    filename,
+                    file_path,
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+
+    def requeue_interrupted_ingestion_jobs(self) -> list[str]:
+        now = _now()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                UPDATE ingestion_jobs
+                SET status = 'queued',
+                    stage = 'queued',
+                    progress = 0,
+                    chunks = 0,
+                    total_chunks = 0,
+                    error = NULL,
+                    updated_at = ?
+                WHERE status = 'processing'
+                """,
+                (now,),
+            )
+            rows = conn.execute(
+                """
+                SELECT upload_id
+                FROM ingestion_jobs
+                WHERE status = 'queued'
+                ORDER BY created_at, upload_id
+                """
+            ).fetchall()
+            conn.commit()
+        return [row["upload_id"] for row in rows]
+
+    def claim_ingestion_job(self, upload_id: str) -> dict | None:
+        now = _now()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                """
+                SELECT upload_id, document_id, owner_user_id, folder_id,
+                       filename, file_path, status
+                FROM ingestion_jobs
+                WHERE upload_id = ?
+                """,
+                (upload_id,),
+            ).fetchone()
+            if row is None or row["status"] != "queued":
+                conn.commit()
+                return None
+
+            conn.execute(
+                """
+                UPDATE ingestion_jobs
+                SET status = 'processing', stage = 'extracting',
+                    updated_at = ?
+                WHERE upload_id = ? AND status = 'queued'
+                """,
+                (now, upload_id),
+            )
+            claimed = conn.execute(
+                """
+                SELECT upload_id, document_id, owner_user_id, folder_id,
+                       filename, file_path, status
+                FROM ingestion_jobs
+                WHERE upload_id = ? AND status = 'processing'
+                """,
+                (upload_id,),
+            ).fetchone()
+            conn.commit()
+        return dict(claimed) if claimed else None
+
+    def update_ingestion_job(
+        self,
+        upload_id: str,
+        updates: dict[str, str | int | None],
+    ) -> bool:
+        allowed_fields = {
+            "status",
+            "stage",
+            "progress",
+            "chunks",
+            "total_chunks",
+            "error",
+        }
+        unknown_fields = updates.keys() - allowed_fields
+        if unknown_fields:
+            raise ValueError(f"Unsupported ingestion job fields: {unknown_fields}")
+        if not updates:
+            return False
+
+        assignments = [f"{field} = ?" for field in updates]
+        values = [*updates.values(), _now(), upload_id]
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            cursor = conn.execute(
+                f"""
+                UPDATE ingestion_jobs
+                SET {", ".join(assignments)}, updated_at = ?
+                WHERE upload_id = ?
+                """,
+                values,
+            )
+            conn.commit()
+        return cursor.rowcount > 0
+
+    def delete_ingestion_job(self, upload_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM ingestion_jobs WHERE upload_id = ?",
+                (upload_id,),
+            )
+            conn.commit()
+
+    def get_ingestion_job_status(
+        self,
+        upload_id: str,
+        owner_user_id: str,
+    ) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    job.upload_id,
+                    job.document_id,
+                    job.filename,
+                    job.status,
+                    job.stage,
+                    job.progress,
+                    job.chunks,
+                    job.total_chunks,
+                    job.error,
+                    CASE WHEN job.status = 'queued' THEN (
+                        SELECT COUNT(*)
+                        FROM ingestion_jobs queued
+                        WHERE queued.status = 'queued'
+                          AND (
+                            queued.created_at < job.created_at
+                            OR (
+                                queued.created_at = job.created_at
+                                AND queued.upload_id <= job.upload_id
+                            )
+                          )
+                    ) ELSE NULL END AS queue_position
+                FROM ingestion_jobs job
+                WHERE job.upload_id = ? AND job.owner_user_id = ?
+                """,
+                (upload_id, owner_user_id),
+            ).fetchone()
+        return dict(row) if row else None
 
     def update_user(
         self,
