@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-import pytest
 
 from backend.app.api import chat as chat_api
 from backend.app.api.auth import router as auth_router
@@ -10,7 +10,6 @@ from backend.app.api.llm_config import router as llm_config_router
 from backend.app.main import authenticate_api_requests
 from backend.app.memory import ChatMemory
 from backend.app.schemas.chat import ChatRequest
-
 
 SECRET_KEY = "test-llm-config-secret"
 
@@ -123,6 +122,25 @@ def test_profiles_migrate_from_single_config_storage(tmp_path):
         secret_key=SECRET_KEY,
     )
     assert selected["_api_key"] == "legacy-test-secret"
+
+
+def test_profile_decryption_reports_when_secret_key_changed(tmp_path):
+    memory = ChatMemory(tmp_path / "rotated-secret.db")
+    memory.set_llm_config(
+        user_id="llm-user",
+        provider="openai",
+        api_key="test-api-key",
+        model_name="test-model",
+        secret_key=SECRET_KEY,
+    )
+
+    with pytest.raises(ValueError, match="Unable to decrypt the saved API key"):
+        chat_api._selected_llm_config(
+            memory,
+            ChatRequest(message="Test"),
+            "llm-user",
+            "different-production-secret",
+        )
 
 
 def test_custom_model_selection_rejects_unknown_profile(tmp_path):

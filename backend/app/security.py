@@ -2,7 +2,7 @@ import hashlib
 import hmac
 import secrets
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException, Request
 
 PASSWORD_ITERATIONS = 600_000
@@ -23,7 +23,15 @@ def encrypt_secret(secret_key: str, plaintext: str) -> str:
 
 def decrypt_secret(secret_key: str, ciphertext: str) -> str:
     """Decrypt a previously encrypted string."""
-    return _get_fernet(secret_key).decrypt(ciphertext.encode("utf-8")).decode("utf-8")
+    try:
+        return (
+            _get_fernet(secret_key).decrypt(ciphertext.encode("utf-8")).decode("utf-8")
+        )
+    except InvalidToken as exc:
+        raise ValueError(
+            "Unable to decrypt the saved API key. The production SECRET_KEY may "
+            "have changed; edit the model profile and save its API key again."
+        ) from exc
 
 
 def hash_password(password: str) -> str:
