@@ -161,18 +161,12 @@ services:
     restart: unless-stopped
     init: true
 
-    volumes:
-      - ./nginx/prod.conf:/etc/nginx/conf.d/default.conf:ro
-
     depends_on:
       backend:
         condition: service_healthy
 
     ports:
       - "80:80"
-
-    environment:
-      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
 
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:80/"]
