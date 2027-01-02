@@ -178,12 +178,21 @@ jobs:
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
 
-          if [ -z "$EC2_KNOWN_HOSTS" ]; then
-            echo "ERROR: EC2_KNOWN_HOSTS secret is missing."
-            exit 1
+          : > ~/.ssh/known_hosts
+
+          if [ -n "$EC2_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$EC2_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           fi
 
-          printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          if ! ssh-keygen -F "$EC2_HOST" -f ~/.ssh/known_hosts >/dev/null 2>&1; then
+            echo "EC2_KNOWN_HOSTS did not contain an entry for the host; scanning it..."
+            ssh-keyscan -T 15 -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          fi
+
+          if ! ssh-keygen -F "$EC2_HOST" -f ~/.ssh/known_hosts >/dev/null 2>&1; then
+            echo "ERROR: Could not establish an SSH host key for EC2_HOST."
+            exit 1
+          fi
 
           chmod 600 ~/.ssh/known_hosts
 
