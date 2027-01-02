@@ -98,7 +98,8 @@ class SemanticResponseCache:
         Returns the cached answer if similarity >= threshold, else None.
         """
         results = self._store.similarity_search_with_relevance_scores(
-            query=question, k=1, filter={}
+            query=question,
+            k=1,
         )
 
         if not results:

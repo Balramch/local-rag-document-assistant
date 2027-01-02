@@ -3,6 +3,7 @@ import time
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.services.rag_agent import run_agent
+from config import config
 from src.semantic_cache import SemanticResponseCache
 
 
@@ -19,7 +20,9 @@ class RAGService:
 
         # Semantic response cache — returns cached answers for similar
         # questions without calling the LLM.
-        self.semantic_cache = SemanticResponseCache()
+        self.semantic_cache = (
+            SemanticResponseCache() if config.enable_response_cache else None
+        )
 
     # ------------------------------------------------------------------
     # Non-streaming ask
@@ -42,7 +45,11 @@ class RAGService:
             raise ValueError("Use ask_stream_agent() for agent_mode requests.")
 
         # --- Semantic cache lookup ---
-        cached = self.semantic_cache.lookup(question)
+        cached = (
+            self.semantic_cache.lookup(question)
+            if self.semantic_cache is not None
+            else None
+        )
         if cached is not None:
             sources = cached.sources or []
             latency_info = {
@@ -100,12 +107,13 @@ class RAGService:
             )
 
         # --- Store in semantic cache (fire-and-forget, non-blocking) ---
-        self.semantic_cache.store(
-            question=question,
-            answer=answer,
-            sources=sources,
-            latency_info=latency_info,
-        )
+        if self.semantic_cache is not None:
+            self.semantic_cache.store(
+                question=question,
+                answer=answer,
+                sources=sources,
+                latency_info=latency_info,
+            )
 
         return answer, sources, latency_info
 
@@ -132,7 +140,11 @@ class RAGService:
         """
 
         # --- Semantic cache lookup ---
-        cached = self.semantic_cache.lookup(question)
+        cached = (
+            self.semantic_cache.lookup(question)
+            if self.semantic_cache is not None
+            else None
+        )
         if cached is not None:
             sources = cached.sources or []
             trace = []
@@ -259,7 +271,7 @@ class RAGService:
             yield item, sources, [], latency_info
 
         # --- Store in semantic cache (fire-and-forget) ---
-        if streamed_answer:
+        if streamed_answer and self.semantic_cache is not None:
             final_latency = latency_info if latency_info else None
             self.semantic_cache.store(
                 question=question,

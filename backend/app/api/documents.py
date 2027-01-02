@@ -543,15 +543,25 @@ async def _index_document_background(
                 total_chunks=total_chunks,
             )
 
-        result = await run_in_threadpool(
-            ingestion.index_document_with_parents,
-            file_path,
-            document_id,
-            "upload",
-            folder_id,
-            2400,  # parent_chunk_size
-            progress_callback,
-        )
+        if hasattr(ingestion, "index_document_with_parents"):
+            result = await run_in_threadpool(
+                ingestion.index_document_with_parents,
+                file_path,
+                document_id,
+                "upload",
+                folder_id,
+                2400,  # parent_chunk_size
+                progress_callback,
+            )
+        else:
+            result = await run_in_threadpool(
+                ingestion.index_document,
+                file_path,
+                document_id,
+                "upload",
+                folder_id,
+                progress_callback,
+            )
 
         _set_upload_status(
             upload_id,
